@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # The ruleset on main requires these jobs by name: "test (<os>, <python>)", one per matrix
+      # entry. A change here renames them, and a PR then waits forever for a job that no longer
+      # exists: update the ruleset's required status checks in the same change.
       matrix:
         os: [ubuntu-latest, macos-latest]
         # 3.9 is the oldest Python Telesma promises to run on (preflight refuses anything older);
