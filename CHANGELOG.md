@@ -4,6 +4,15 @@ All notable changes to Telesma are documented here. Release versions follow
 [Semantic Versioning](https://semver.org). The internal state-format version (`TELESMA_FORMAT`,
 stored per project in `telesma/state/.telesma-version`) is independent and listed per release.
 
+## Unreleased
+
+- **The secrets check recognises three more key formats.** Telegram bot tokens
+  (`<8–10 digits>:<35 characters>`, also inside the Bot API URL
+  `https://api.telegram.org/bot<id>:<secret>/…`), Discord bot tokens and Twilio API keys
+  (`SK` + 32 hex) now block a commit, with fixtures for each shape and near misses (times
+  like `12:30`, a 34-character Telegram secret, a 31-hex Twilio key, a short Discord token)
+  that stay silent.
+
 ## 1.6.1 — 2026-11-25
 
 State format: 24 (unchanged). Your project's delivered files (the checks, the scenario template)
