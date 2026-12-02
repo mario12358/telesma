@@ -238,6 +238,17 @@ branch instead).
 curl -fsSL https://raw.githubusercontent.com/mario12358/telesma/main/install.sh | bash
 ```
 
+With Homebrew (macOS, Linux) instead — the same files, updated by `brew upgrade telesma` (each
+start offers it when a newer release is out); no desktop shortcut, and Claude Code, git and
+python3 are yours to install (`telesma --doctor` lists what is missing):
+
+```bash
+brew install mario12358/telesma/telesma
+```
+
+Coming from the one-line installer? Remove its command first (`rm ~/.local/bin/telesma`): it
+comes earlier in the PATH and would keep starting the old clone.
+
 <details>
 <summary>Prefer to read it first, or to clone by hand?</summary>
 

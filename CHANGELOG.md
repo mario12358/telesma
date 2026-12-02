@@ -4,7 +4,19 @@ All notable changes to Telesma are documented here. Release versions follow
 [Semantic Versioning](https://semver.org). The internal state-format version (`TELESMA_FORMAT`,
 stored per project in `telesma/state/.telesma-version`) is independent and listed per release.
 
-## Unreleased
+## 1.7.0 — 2026-12-02
+
+State format: 24 (unchanged). Nothing in your project changes; a clone updates as before.
+
+- **Telesma installs with Homebrew.** `brew install mario12358/telesma/telesma` puts the same files
+  in Homebrew's prefix and the `telesma` command on the PATH. Each start reads the release tags
+  (`git ls-remote`, the same 6-second limit and silence as the clone's check) and offers
+  `brew upgrade telesma`, then starts again from the new version; a tap that has not caught up
+  yet is said, not taken for an update. The launcher runs from the `opt` path, so a session's
+  task tool and guard keep working through an upgrade. The formula lives in
+  `packaging/homebrew/telesma.rb`; a pushed release tag fills it in and commits it to the tap
+  (`.github/workflows/homebrew.yml`, secret `HOMEBREW_TAP_TOKEN`). A clone works as before — and
+  git is now used on Telesma's own directory only when it is the top of a git work tree.
 
 - **The secrets check recognises three more key formats.** Telegram bot tokens
   (`<8–10 digits>:<35 characters>`, also inside the Bot API URL

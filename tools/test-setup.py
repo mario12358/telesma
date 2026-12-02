@@ -920,6 +920,77 @@ def test_update_offer():
         ok(sha_of(tmp / "ihome" / "dev", "HEAD") == sha_of(up, "HEAD"), "TELESMA_FOLLOW_BRANCH=1: the branch tip, as before")
 
 
+def test_package_install():
+    print("launcher — installed by Homebrew: the opt path, release tags by ls-remote, brew upgrade on yes")
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        # the releases: only their tags are read
+        rel = tmp / "releases"
+        subprocess.run(["git", "init", "-q", str(rel)], check=True)
+        subprocess.run(["git", "-C", str(rel), "commit", "-q", "--allow-empty", "-m", "r"], check=True, env=genv)
+        for t in ("v1.0.0", "v1.10.0", "v99.0.0", "vnext"):
+            subprocess.run(["git", "-C", str(rel), "tag", t], check=True)
+        # Homebrew's prefix is itself a git repository on Apple silicon (/opt/homebrew)
+        hb = tmp / "hb"
+        subprocess.run(["git", "init", "-q", str(hb)], check=True)
+        subprocess.run(["git", "-C", str(hb), "commit", "-q", "--allow-empty", "-m", "brew"], check=True, env=genv)
+
+        def install(version):     # what the formula's install does
+            lx = hb / "Cellar" / "telesma" / version / "libexec"
+            lx.mkdir(parents=True)
+            shutil.copy(ROOT / "telesma.sh", lx / "telesma.sh")
+            for sub in ("templates", "tools"):
+                shutil.copytree(ROOT / sub, lx / sub, ignore=shutil.ignore_patterns("__pycache__"))
+            (lx / ".telesma-install").write_text(f"method: homebrew\nversion: {version}\nrepo: {rel}\n")
+            opt = hb / "opt" / "telesma"
+            opt.parent.mkdir(exist_ok=True)
+            if opt.is_symlink():
+                opt.unlink()
+            opt.symlink_to(Path("..") / "Cellar" / "telesma" / version)
+            (hb / "bin").mkdir(exist_ok=True)
+            (hb / "bin" / "telesma").write_text(f'#!/bin/bash\nexec "{opt}/libexec/telesma.sh" "$@"\n')
+            (hb / "bin" / "telesma").chmod(0o755)
+        install("1.0.0")
+        wrapper = str(hb / "bin" / "telesma")
+        fb = tmp / "fakebrew"
+        fb.mkdir()
+        (fb / "brew").write_text("#!/bin/bash\n" + (f'"{sys.executable}" "{tmp / "upgrade.py"}"\n'))
+        (fb / "brew").chmod(0o755)
+        (tmp / "upgrade.py").write_text("")       # an upgrade that brings nothing (the tap is behind)
+
+        def env(**extra):
+            e = env_for(tmp, TELESMA_NO_UPDATE_CHECK="", LANG="pl_PL.UTF-8", **extra)
+            e["PATH"] = f"{fb}{os.pathsep}{e['PATH']}"
+            return e
+        r = subprocess.run([wrapper, "--help"], env=env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        ok(f"{hb}/opt/telesma/libexec/telesma.sh" in r.stdout, "started by the opt path, which outlives an upgrade")
+        r = subprocess.run([wrapper, str(tmp / "p1")], env=env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        out = strip(r.stdout)
+        ok("Jest nowa wersja Telesmy: 99.0.0 (ta to 1.0.0)" in out and "brew upgrade telesma" in out,
+           "no terminal: the newest release tag named (numerically, not 1.10.0; vnext ignored), brew upgrade given")
+        ok("behind" not in out and "git -C" not in out, "Homebrew's own repository around it is not taken for a clone")
+        out = drive([wrapper, str(tmp / "p2")], [""], env())
+        ok("Homebrew nie ma jeszcze wersji 99.0.0" in out and out.count("Autonomous Development Loop") == 1,
+           "ENTER, the tap is behind: said so, no restart, the start goes on")
+        (tmp / "upgrade.py").write_text(
+            "import shutil, pathlib\n"
+            f"hb = pathlib.Path({str(hb)!r})\n"
+            "new = hb / 'Cellar/telesma/99.0.0'\n"
+            "shutil.copytree(hb / 'Cellar/telesma/1.0.0', new, symlinks=True)\n"
+            "f = new / 'libexec/.telesma-install'\n"
+            "f.write_text(f.read_text().replace('version: 1.0.0', 'version: 99.0.0'))\n"
+            "opt = hb / 'opt/telesma'\n"
+            "opt.unlink(); opt.symlink_to(pathlib.Path('..') / 'Cellar/telesma/99.0.0')\n"
+            "shutil.rmtree(hb / 'Cellar/telesma/1.0.0')\n")      # brew cleanup removes the old version
+        p3 = tmp / "p3"
+        out = drive([wrapper, str(p3)], [""], env())
+        ok("zaktualizowana do 99.0.0" in out and out.count("Autonomous Development Loop") == 2 and (p3 / "telesma" / "spec").is_dir(),
+           "ENTER: brew upgrade ran, the launcher started again from the new version and went on with the project")
+        r = subprocess.run([wrapper, str(p3)], env=env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        ok("Telesmy" not in strip(r.stdout), "up to date: no update line")
+
+
 def test_home_menu():
     print("launcher — --home: the desktop shortcut's start menu")
     with tempfile.TemporaryDirectory() as d:
@@ -1129,6 +1200,7 @@ if __name__ == "__main__":
     test_preflight()
     test_smart_app_control()
     test_update_offer()
+    test_package_install()
     test_home_menu()
     test_installer()
     test_message_catalogs()

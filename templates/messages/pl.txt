@@ -371,6 +371,7 @@ upd.done = Telesma zaktualizowana do %s — uruchamia się ponownie.
 upd.fail = Aktualizacja się nie powiodła (zmieniona ręcznie?). Zaktualizuj poleceniem: %s
 upd.later = Nie teraz. Telesma zapyta przy następnym starcie; albo uruchom: %s
 upd.cmd = Zaktualizuj poleceniem: %s
+upd.pkg.notyet = Homebrew nie ma jeszcze wersji %s — formuła nadąża za wydaniem w ciągu godziny. Spróbuj później: %s
 
 # --adopt: an existing codebase (adopt_prepare, the wizard's next step, run_survey)
 adopt.title = === Telesma — przejęcie istniejącego projektu ===

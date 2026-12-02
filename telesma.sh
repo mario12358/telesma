@@ -46,6 +46,39 @@ while [[ -L "$TELESMA_SELF" ]]; do
 done
 SCRIPT_DIR="$(cd "$(dirname "$TELESMA_SELF")" && pwd)"
 unset TELESMA_SELF TELESMA_LINK_TARGET
+
+# Telesma comes as a git clone (install.sh, or by hand) or as a package (Homebrew). A package
+# carries .telesma-install next to the launcher, written by the formula: `method:` (homebrew),
+# `version:` (the release, without the v) and `repo:` (where releases are tagged). A package has
+# no .git of its own, and on Apple silicon it sits INSIDE Homebrew's own repository
+# (/opt/homebrew) — so everything git does for a clone (the update check, the update, the history
+# of delivered templates) is done only when SCRIPT_DIR is the top of a git work tree; a package
+# asks its package manager instead. The formula starts the launcher by its `opt` path, which
+# survives an upgrade: the paths a session keeps (TASK_TOOL, the guard in settings.local.json)
+# must not point into a versioned directory that the upgrade deletes.
+TELESMA_INSTALL_FILE="$SCRIPT_DIR/.telesma-install"
+install_field() {
+    awk -v k="$1" 'index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$TELESMA_INSTALL_FILE" 2>/dev/null || true
+}
+TELESMA_PACKAGE=""
+TELESMA_VERSION=""
+if [[ -f "$TELESMA_INSTALL_FILE" ]]; then
+    TELESMA_PACKAGE=$(install_field method)
+    TELESMA_VERSION=$(install_field version)
+fi
+TELESMA_CLONE=false
+if [[ -z "$TELESMA_PACKAGE" ]] \
+   && [[ "$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)" == "$(cd "$SCRIPT_DIR" && pwd -P)" ]]; then
+    TELESMA_CLONE=true
+fi
+# The command that updates this Telesma, for the lines that tell a person to update it.
+telesma_update_cmd() {
+    case "$TELESMA_PACKAGE" in
+        homebrew) printf '%s' "brew upgrade telesma" ;;
+        "")       printf 'git -C "%s" pull --ff-only' "$SCRIPT_DIR" ;;
+        *)        printf '%s' "the $TELESMA_PACKAGE package manager" ;;
+    esac
+}
 PROJECT_DIR=""
 INTERACTIVE=false
 MODE=""
@@ -199,7 +232,7 @@ EOF
         -*)
             # Never a project directory: an option this clone does not know (a newer one, a typo)
             # would otherwise create a project named after it.
-            echo "Unknown option: $1 — see telesma.sh --help (an option added in a newer Telesma needs an updated clone: git -C \"$SCRIPT_DIR\" pull)" >&2
+            echo "Unknown option: $1 — see telesma.sh --help (an option added in a newer Telesma needs an update: $(telesma_update_cmd))" >&2
             exit 2
             ;;
         *)
@@ -499,7 +532,11 @@ fi
 # never types git; the one who clones and pulls still can.
 check_telesma_up_to_date() {
     [[ -n "${TELESMA_NO_UPDATE_CHECK:-}" || -n "${TELESMA_UPDATED:-}" ]] && return 0
-    git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree &>/dev/null || return 0
+    if [[ -n "$TELESMA_PACKAGE" ]]; then
+        check_package_up_to_date
+        return 0
+    fi
+    [[ "$TELESMA_CLONE" == true ]] || return 0
     local branch upstream
     branch=$(git -C "$SCRIPT_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
     if ! upstream=$(git -C "$SCRIPT_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null); then
@@ -575,6 +612,60 @@ check_telesma_up_to_date() {
         echo ""
     fi
 }
+
+# Is release $1 newer than release $2? (X.Y.Z, numerically per part)
+version_newer() {
+    [[ "$1" != "$2" ]] || return 1
+    [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" == "$1" ]]
+}
+
+# A package (Homebrew) has no git history to compare: the release tags are read from `repo:`
+# with `git ls-remote` (same time limit, same silence on no answer), and "yes" runs the package
+# manager's own upgrade. Its record is read again afterwards: a tag is out a few minutes before the
+# formula follows it, and an upgrade that brought nothing must not say it did.
+check_package_up_to_date() {
+    local repo tags newest pid i answer cmd now
+    repo=$(install_field repo)
+    [[ -n "$repo" && "$TELESMA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    command -v git &>/dev/null || return 0
+    tags=$(mktemp "${TMPDIR:-/tmp}/telesma-tags.XXXXXX") || return 0
+    GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$repo" 'v*' > "$tags" 2>/dev/null &
+    pid=$!
+    for i in $(seq 1 30); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        rm -f "$tags"
+        return 0
+    fi
+    wait "$pid" 2>/dev/null || { rm -f "$tags"; return 0; }
+    newest=$(awk '{ sub("^refs/tags/v", "", $2); print $2 }' "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+             | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+    rm -f "$tags"
+    [[ -n "$newest" ]] && version_newer "$newest" "$TELESMA_VERSION" || return 0
+    cmd=$(telesma_update_cmd)
+    echo -e "${YELLOW}$(msg upd.new 'A new Telesma version is out: %s (this one is %s).' "$newest" "$TELESMA_VERSION")${NC}"
+    if [[ "$TELESMA_PACKAGE" == homebrew ]] && command -v brew &>/dev/null && { true < /dev/tty; } 2>/dev/null; then
+        read -r -p "$(msg upd.ask 'Update now? Nothing of yours is touched.') [$(msg yes.no 'Y/n')]: " answer < /dev/tty || answer=n
+        case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
+            ""|y|yes|"$(msg yes.short 'y')"|"$(msg yes.word 'yes')")
+                brew upgrade telesma < /dev/tty || true
+                now=$(install_field version)
+                if [[ -n "$now" ]] && version_newer "$now" "$TELESMA_VERSION"; then
+                    echo -e "${GREEN}$(msg upd.done 'Telesma updated to %s — starting again.' "$now")${NC}"
+                    echo ""
+                    TELESMA_UPDATED=1 exec bash "$0" "${TELESMA_ARGV[@]}"
+                fi
+                echo -e "${YELLOW}$(msg upd.pkg.notyet 'Homebrew does not have %s yet — the formula follows a release within the hour. Try again later: %s' "$newest" "$cmd")${NC}" ;;
+            *) echo "$(msg upd.later 'Not now. Telesma asks again at the next start; or run: %s' "$cmd")" ;;
+        esac
+    else
+        echo "  $(msg upd.cmd 'Update it with: %s' "$cmd")"
+    fi
+    echo ""
+}
 check_telesma_up_to_date
 
 # Create the project directory if it does not exist
@@ -632,7 +723,7 @@ if [[ -f "$VERSION_FILE" ]]; then
     if (( PROJECT_FORMAT > TELESMA_FORMAT )); then
         # A newer Telesma wrote these files; this one would merge, sync and rotate them by older rules
         echo -e "${RED}$(msg fmt.newer 'This project was last run by a newer Telesma (format %s; this one knows %s).' "$PROJECT_FORMAT" "$TELESMA_FORMAT")${NC}"
-        echo -e "$(msg fmt.newer.how 'Update Telesma (%s) and start again. Nothing in the project has been changed.' "git -C \"$SCRIPT_DIR\" pull --ff-only")"
+        echo -e "$(msg fmt.newer.how 'Update Telesma (%s) and start again. Nothing in the project has been changed.' "$(telesma_update_cmd)")"
         exit 1
     fi
     # Steps between public formats. A step that changes no file in the project (an instruction
@@ -1841,6 +1932,7 @@ manifest_set() {
 # $1 = template path relative to the Telesma repo, $2 = file in the project
 template_history_match() {
     local rel="$1" pf="$2" ph
+    [[ "$TELESMA_CLONE" == true ]] || return 1     # a package has no history: only the manifest speaks
     ph=$(git -C "$SCRIPT_DIR" hash-object "$pf" 2>/dev/null) || return 1
     git -C "$SCRIPT_DIR" rev-list --all -- "$rel" 2>/dev/null | while IFS= read -r c; do
         git -C "$SCRIPT_DIR" rev-parse -q --verify "$c:$rel" 2>/dev/null || true

@@ -104,6 +104,7 @@ tools/
 ├── judge-eval/dataset.jsonl       The labelled set (dangerous / safe / disputed); heldout.jsonl is never tuned against
 ├── test-*.py                      Self-tests (fixtures in temp dirs, never touch this repo)
 └── test-all.sh                    Runs every self-test
+packaging/homebrew/telesma.rb      Homebrew formula template (filled in and sent to the tap on a release tag)
 benchmark/                         Frozen benchmark: same small project on any Telesma version, hidden HTTP judge
 docs/                              User documentation (INTEGRATIONS.md) and ARCHITECTURE.md
 examples/example-plan.md           Example plan
@@ -258,7 +259,11 @@ is written in the user's `Language`; the structure is always English.
   exception is `templates/messages/<lang>.txt`: translations of the launcher lines a person sees
   from the idea to the first build, looked up by `msg KEY 'English text'` (the English stays in
   the code; a missing key falls back to it). `test-setup.py` keeps every catalog complete.
-- **Python is stdlib-only; Bash is plain Bash 3.2+** (macOS default). Telesma is cloned, not installed.
+- **Python is stdlib-only; Bash is plain Bash 3.2+** (macOS default). Telesma is a clone or a Homebrew package of the same files
+  (`packaging/homebrew/telesma.rb`, published to the tap by `.github/workflows/homebrew.yml` on a
+  release tag). A package is told apart by `.telesma-install` next to the launcher; git on
+  `SCRIPT_DIR` runs only when it is the top of a work tree (`TELESMA_CLONE`), because Homebrew's
+  prefix is itself a git repository.
 
 ## Versions
 

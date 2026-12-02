@@ -16,7 +16,7 @@ self-tests. `benchmark/` is a frozen project used to compare Telesma versions. S
 ## Ground rules
 
 - **Python is stdlib-only, Bash is plain Bash 3.2+** (macOS default). No new runtime dependency
-  without discussion: Telesma is cloned, not installed.
+  without discussion: Telesma is a clone or a Homebrew package of the same files, nothing built.
 - **Everything in English** — identifiers, comments, messages, docs.
 - **State files are a contract.** Section names, task keywords and field labels in
   `templates/*.md` are parsed by the launcher, the tools and the checks, and written by the model
