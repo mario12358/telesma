@@ -293,8 +293,8 @@ def test_trust_gate():
         ok("Stopped. Nothing was started." in out and record(tmp, project) is None, "ENTER is no: the default does not accept")
         out = drive(["bash", str(LAUNCHER), str(project), "-m", "1"], ["y"], env)
         rec = record(tmp, project)
-        ok(rec is not None and sorted(rec["sections"]) == sorted(["Tests", "Integrations", "Working directories", "Sandbox", "Review", "Auto-approval", "Telemetry", "Permissions"])
-           and rec["project"] == os.path.realpath(project), "answer y: the record holds the seven sections and the project's real path")
+        ok(rec is not None and sorted(rec["sections"]) == sorted(["Tests", "Integrations", "Working directories", "Sandbox", "Review", "Improve", "Auto-approval", "Telemetry", "Permissions"])
+           and rec["project"] == os.path.realpath(project), "answer y: the record holds every section under the gate and the project's real path")
         ok("Starting Claude" in out, "… and the start goes on")
         check = subprocess.run([sys.executable, "-I", str(TRUST), "check", str(project)], env=env, capture_output=True, text=True)
         ok(check.stdout.strip() == "", f"the launcher's own writes after the gate (merge, permission write-back) are in the record ({check.stdout.strip()!r})")
@@ -772,11 +772,70 @@ def test_wizard_helpers():
         ok(r.stdout == "lint, test", f"required-checks hint: the keys under jobs: only, no trigger names, no stray spaces ({r.stdout!r})")
 
 
+def test_improve_mode():
+    print("mode 5 — improve: goals first, then the cycles")
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        project = shipped_project(tmp)
+        (project / "telesma" / "state" / "PLAN.md").write_text(
+            "# PLAN\n\n## Tasks\n\n### Phase 1: Start\n\n- [x] Task 1.1: do it\n")
+        git(project, "commit", "-qam", "plan done")
+        r = launch(tmp, project, "-m", "5", TELESMA_TRUST_CONFIG="yes")
+        prompt = (tmp / "claude.log").read_text(encoding="utf-8", errors="replace") if started(tmp) else ""
+        args = (tmp / "claude.args").read_text() if (tmp / "claude.args").exists() else ""
+        ok(r.returncode == 0 and "MODE: improve (setting the goals)" in prompt and "No goal in ## Improve yet" in r.out,
+           f"without goals the session is the chat that sets them (exit {r.returncode})")
+        ok("## 16. Improve mode" in prompt + args or "16.1 Setting the goals" in prompt, "the mode's instructions are in the prompt")
+        c = project / "telesma" / "config.md"
+        c.write_text(c.read_text(encoding="utf-8").replace("- **Goals**:\n", "- **Goals**:\n  - size | lower | 1 | 1 | `wc -c < app.py`\n", 1),
+                     encoding="utf-8")
+        git(project, "commit", "-qam", "goals")
+        r = launch(tmp, project, "-m", "5")
+        ok(r.returncode == 1 and not started(tmp) and "settings that run on this machine" in r.out,
+           "a goal nobody confirmed on this machine stops a start without a terminal (the trust gate)")
+        r = launch(tmp, project, "-m", "5", TELESMA_TRUST_CONFIG="yes")
+        prompt = (tmp / "claude.log").read_text(encoding="utf-8", errors="replace") if started(tmp) else ""
+        ok(r.returncode == 0 and prompt.rstrip().split("MODE: ")[-1].startswith("improve\n") and "improve next" in prompt
+           and "1 goal(s)" in r.out, "with goals: MODE: improve and the cycle of section 16.2")
+        session = json.loads((project / ".git" / "telesma-task" / "session.json").read_text())
+        ok(session.get("mode") == "improve", "the task tool is told the mode")
+        task = subprocess.run([sys.executable, str(ROOT / "tools" / "telesma-task.py"), "improve", "next", "--project", str(project)],
+                              capture_output=True, text=True, env=env_for(tmp, TELESMA_TRUST_CONFIG="yes"))
+        ok(task.returncode == 0 and "TELESMA IMPROVE: cycle 1 — goal `size`" in task.stdout,
+           f"… and `improve next` measures the confirmed goal ({task.stdout.strip()[-200:]!r})")
+        subprocess.run([sys.executable, str(ROOT / "tools" / "telesma-task.py"), "session-mode", "plan", "--project", str(project)],
+                       capture_output=True, text=True, env=env_for(tmp))
+        for f in ("claude.log", "claude.args"):
+            (tmp / f).unlink(missing_ok=True)
+        out = drive(["bash", str(LAUNCHER), str(project), "-m", "5"], ["g"], env_for(tmp, TELESMA_TRUST_CONFIG="yes"))
+        prompt = (tmp / "claude.log").read_text(encoding="utf-8", errors="replace") if started(tmp) else ""
+        session = json.loads((project / ".git" / "telesma-task" / "session.json").read_text())
+        ok("size (lower, target 1" in out and "review and change the goals" in out, "in a terminal the start lists the goals and asks: cycles or a conversation")
+        ok("MODE: improve (setting the goals)" in prompt and "already has goals" in prompt and "improve status" in prompt
+           and session.get("mode") == "plan",
+           "the answer g = the conversation about the goals, outside the loop (the measure scripts are the person's there)")
+        for f in ("claude.log", "claude.args"):
+            (tmp / f).unlink(missing_ok=True)
+        out = drive(["bash", str(LAUNCHER), str(project), "-m", "5"], [""], env_for(tmp, TELESMA_TRUST_CONFIG="yes"))
+        prompt = (tmp / "claude.log").read_text(encoding="utf-8", errors="replace") if started(tmp) else ""
+        ok(prompt.rstrip().split("MODE: ")[-1].startswith("improve\n"), "Enter = the cycles")
+        r = launch(tmp, project, "-m", "1", TELESMA_TRUST_CONFIG="yes")
+        session = json.loads((project / ".git" / "telesma-task" / "session.json").read_text())
+        ok(session.get("mode") == "plan", "another mode resets it")
+        cfg("set", c, "Integrations", "Repository", "github")
+        r = launch(tmp, project, "-m", "5", TELESMA_TRUST_CONFIG="yes")
+        ok(r.returncode == 1 and not started(tmp) and "repository integration" in r.out,
+           "with the GitHub integration mode 5 stops before a session")
+        r = launch(tmp, project, "-m", "6")
+        ok(r.returncode == 1 and "1, 2, 3, 4 or 5" in r.out, "-m 6 is not a mode")
+
+
 if __name__ == "__main__":
     test_rotation()
     test_trimming()
     test_trust_gate()
     test_mode()
+    test_improve_mode()
     test_links_and_integrations()
     test_prompt_route()
     test_generalization()

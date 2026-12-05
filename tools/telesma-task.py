@@ -27,6 +27,25 @@
     telesma-task.py changes-done FILE --kind bug|correction|feature -m SUMMARY
                          [--source X.Y|unknown] [--detected-by WHO] [--withdrawn]
                                            check the plan edit, write Change history, move, commit
+    telesma-task.py improve next           the improve mode (mode 5, ## Improve): measure every goal, choose
+                                           the one furthest from its target, print what was tried for it
+    telesma-task.py improve begin --hypothesis TEXT --scope TEXT [--again REASON]
+                                           open the cycle on its own branch telesma/improve/<n>-<goal>
+    telesma-task.py improve finish -m CONCLUSION
+                                           full suite, measure again, verdict by the numbers: merge the
+                                           branch or leave it; the attempt is written to IMPROVE.md
+    telesma-task.py improve abandon -m REASON
+                                           give the open cycle up as rejected (its work stays on the branch)
+    telesma-task.py improve status         the goals as measured now, nothing written
+    telesma-task.py improve history [--goal G] [--since D] [--until D] [--verdict V] [--model M] [--retry]
+                                           the record as a timeline: goal changes and attempts with the goal as it
+                                           was then, the model, the kept code; --retry = rejected by another model
+    telesma-task.py improve note -m TEXT [--goal G] [--follows OLD] | --drop N
+                                           a note for the cycles, kept in the record: what a goal is for, where to
+                                           begin; --follows = the goal continues OLD, measured differently
+    telesma-task.py improve details        runs ## Improve → Diagnostics: where the numbers come from
+    telesma-task.py session-mode improve|plan
+                                           the launcher, after the mode is chosen
 
 The model decides WHEN a task is finished; WHAT happens then is this script: it chooses the files
 (everything `git status` shows, minus `Ignore on commit`), runs the project's tests and the quality
@@ -59,6 +78,7 @@ import telesma_state as ts  # noqa: E402
 import telesma_review as tr  # noqa: E402
 import telesma_github as ghf  # noqa: E402
 import telesma_usage as tu  # noqa: E402
+import telesma_improve as ti  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -157,10 +177,13 @@ def changed_files(root):
 def commit_set(root, cfg, only=None):
     patterns = ts.ignore_patterns(cfg)
     files, excluded = [], []
+    # a change request the person dropped in while an improve cycle is open is not the cycle's:
+    # committed on the cycle's branch it would leave the base with a rejected attempt
+    foreign = {f"{ts.CHANGES}/{name}" for name in cycle_changes(root, load_session(root))[1]}
     for p in changed_files(root):
         if only and not any(p == o.rstrip("/") or p.startswith(o.rstrip("/") + "/") for o in only):
             continue                        # outside --only: neither committed nor reported as excluded
-        if ts.machine_file(p) or ts.ignored(p, patterns):
+        if ts.machine_file(p) or ts.ignored(p, patterns) or p in foreign:
             excluded.append(p)
         else:
             files.append(p)
@@ -210,6 +233,11 @@ def summary_of(output):
     return "green"
 
 
+NOT_SET_UP = re.compile(r"command not found|No such file or directory|is not installed|[Ff]ailed to spawn|"
+                        r"No `?pyproject\.toml`? found|Cannot find module|Could not find a .{0,40}(manifest|package\.json)|"
+                        r"could not find `?Cargo\.toml|No module named")
+
+
 def run_command(root, label, cmd):
     print(f"  {label}: {cmd}", flush=True)
     start = now()
@@ -225,7 +253,12 @@ def run_command(root, label, cmd):
     out = r.stdout.decode("utf-8", "replace")
     secs = int((now() - start).total_seconds())
     if r.returncode != 0:
-        raise Refused(f"{label} failed (exit {r.returncode}, {secs} s): `{cmd}`\n{tail(out)}")
+        hint = ""
+        if r.returncode == 127 or NOT_SET_UP.search(out[-4000:]):
+            hint = ("\nThis looks like a tool that could not start, not a finding. When the project is not set up "
+                    "for it yet (no manifest, the tool not installed or not configured), set that up in THIS task — "
+                    "the commands of ## Tests run from the first task on; do not reorder the plan around them.")
+        raise Refused(f"{label} failed (exit {r.returncode}, {secs} s): `{cmd}`\n{tail(out)}{hint}")
     return out, secs
 
 
@@ -445,8 +478,15 @@ def make_commit(root, files, excluded, subject, body, trailers):
     disk); a deletion is nothing the checks read, so the evidence still matches the commit."""
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
     if files:
-        git(root, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
-            input_bytes="\0".join(files).encode("utf-8", "surrogateescape"), env=env)
+        # a file taken out of the index and now ignored (`git rm --cached` + a .gitignore line): its
+        # staged deletion is the change, and `git add` refuses the path because the file is ignored
+        r = git(root, "check-ignore", "-z", "--stdin", check=False,
+                input_bytes="\0".join(files).encode("utf-8", "surrogateescape"))
+        gone = {p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
+        to_add = [p for p in files if p not in gone]
+        if to_add:
+            git(root, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
+                input_bytes="\0".join(to_add).encode("utf-8", "surrogateescape"), env=env)
     untrack = tracked_machine_files(root)
     if untrack:
         git(root, "rm", "-r", "-q", "--cached", "--pathspec-from-file=-", "--pathspec-file-nul",
@@ -957,7 +997,9 @@ def cmd_done(root, args):
         session.update({"task": None, "status": None, "last": name, "refusals": 0,
                         "tasks_this_session": int(session.get("tasks_this_session", 0)) + 1})
         pid = item["phase"]
-        if pid and ts.load_plan(root).phase_complete(pid) and suite_after_phase(cfg):
+        # inside an improve cycle the full suite runs once, at `improve finish` — and a phase tag
+        # on a branch that may never be merged would point at code the base does not hold
+        if pid and ts.load_plan(root).phase_complete(pid) and suite_after_phase(cfg) and not open_cycle(session):
             session["suite_due"] = {"reason": f"Phase {pid}", "phase": pid}
     save_session(root, session)
     print(f"committed {sha[:9]} {name}")
@@ -1067,6 +1109,8 @@ def cmd_session_start(root, args):
         blocked = os.path.join(root, ts.BLOCKED)
         if BUDGET_MARK in (ts.read_text(blocked) or ""):
             os.remove(blocked)
+        # the improve mode's "rejected in a row" count starts again with the person's "go on"
+        session["improve_since"] = max((r["cycle"] for r in ti.rows(root)), default=0)
     cfg = ts.load_config(root)
     session.update({"started": now().isoformat(timespec="seconds"), "tasks_this_session": 0, "calls_since_next": 0,
                     "limits": {k: limit_value(cfg.field("Telesma loop", k), d) for k, d in LIMITS}})
@@ -1140,19 +1184,14 @@ def current_branch(root):
     return r.stdout.decode().strip()
 
 
-def cmd_suite(root, args):
-    cfg = ts.load_config(root)
-    session = load_session(root)
-    due = session.get("suite_due") or ({"reason": "a regression fix", "phase": None} if session.get("regression") else None)
-    if not due and not args.full:
-        raise Refused("no full suite is due — it runs at the end of a phase and after a change request "
-                      "(use `suite --full` to run it anyway)")
-    due = due or {"reason": "a run on request", "phase": None}
+def suite_command(root, cfg):
+    """The full suite command (`Full suite command`, else `Test command`) as confirmed on this
+    machine; None when the project has neither. Raises Refused when it is not the confirmed one."""
     full = cfg.field("Tests", "Full suite command")
     if ts.unset(full) or full.strip().startswith("["):
         full = cfg.field("Tests", "Test command")
     if ts.unset(full) or full.strip().startswith("["):
-        raise Refused("## Tests has no Full suite command and no Test command")
+        return None
     confirmed = confirmed_tests(root)
     if confirmed is not None:
         before = confirmed.get("Full suite command", "")
@@ -1160,7 +1199,11 @@ def cmd_suite(root, args):
             before = confirmed.get("Test command", "")
         if not same(full, before) or ts.unset(before):
             raise Refused(f"the full suite command `{full}` is not the one confirmed on this machine — " + not_confirmed(root))
-    print(f"Telesma suite ({due['reason']}): {full}", flush=True)
+    return full
+
+
+def run_suite(root, full):
+    """(output, exit code or -1 on the time limit, seconds) of the full suite."""
     line = ts.shell_line(full)
     argv = [BASH, "-c", line] if BASH else line
     start = now()
@@ -1170,7 +1213,22 @@ def cmd_suite(root, args):
         out, rc = r.stdout.decode("utf-8", "replace"), r.returncode
     except subprocess.TimeoutExpired as e:
         out, rc = (e.stdout or b"").decode("utf-8", "replace") + f"\n(time limit {TEST_TIMEOUT} s)", -1
-    secs = int((now() - start).total_seconds())
+    return out, rc, int((now() - start).total_seconds())
+
+
+def cmd_suite(root, args):
+    cfg = ts.load_config(root)
+    session = load_session(root)
+    due = session.get("suite_due") or ({"reason": "a regression fix", "phase": None} if session.get("regression") else None)
+    if not due and not args.full:
+        raise Refused("no full suite is due — it runs at the end of a phase and after a change request "
+                      "(use `suite --full` to run it anyway)")
+    due = due or {"reason": "a run on request", "phase": None}
+    full = suite_command(root, cfg)
+    if full is None:
+        raise Refused("## Tests has no Full suite command and no Test command")
+    print(f"Telesma suite ({due['reason']}): {full}", flush=True)
+    out, rc, secs = run_suite(root, full)
     counts = ts.parse_counts(out)
     green = rc == 0 and not zero_tests(out)
     report_path = os.path.join(root, ts.REPORT)
@@ -1432,7 +1490,10 @@ def affects_fragment(root, affects):
 
 
 def cmd_changes(root, args):
-    pending = ts.change_order(root, ts.pending_changes(root))
+    own, waiting = cycle_changes(root, load_session(root))
+    pending = ts.change_order(root, own)
+    if waiting:
+        print("Waiting until the improve cycle is closed (not part of it): " + ", ".join(waiting))
     if not pending:
         print(f"No change request is waiting in telesma/changes/. Next: `{self_command()} next`")
         return 0
@@ -1472,6 +1533,8 @@ def cmd_changes_done(root, args):
     src = os.path.join(root, ts.CHANGES, name)
     if not name or not os.path.isfile(src):
         raise Refused(f"no telesma/changes/{name or '<file>'} — give the file name `changes` issued")
+    if name in cycle_changes(root, load_session(root))[1]:
+        raise Refused(f"{name} is not the open improve cycle's request — it waits until the cycle is closed")
     kind = (args.kind or "").strip()
     if kind not in ("bug", "correction", "feature"):
         raise Refused("--kind is exactly one of: bug, correction, feature (section 0.3)")
@@ -1550,13 +1613,13 @@ def cmd_changes_done(root, args):
     record_evidence(root)
     session = load_session(root)
     session.pop("change", None)
-    if not args.withdrawn and suite_after_phase(cfg):
+    if not args.withdrawn and suite_after_phase(cfg) and not open_cycle(session):
         session["suite_due"] = {"reason": name, "phase": None}
     save_session(root, session)
     print(f"committed {sha[:9]} — {name} processed")
     if warnings:
         print(warnings)
-    if ts.pending_changes(root):
+    if cycle_changes(root, session)[0]:
         print(f"Next: `{self_command()} changes`")
     elif session.get("suite_due"):
         print(f"Next: `{self_command()} suite` — the plan changed, the full suite checks its assumptions.")
@@ -1831,6 +1894,11 @@ def cmd_next(root, args):
               "telesma/changes/); if not, ask the person. When it is resolved, delete telesma/state/BLOCKED.md "
               "and run next again.")
         return 0
+    cycle = open_cycle(session)
+    if cycle and current_branch(root) != cycle["branch"]:
+        raise Refused(f"improve cycle {cycle['n']} is open on `{cycle['branch']}`, you are on `{current_branch(root)}` "
+                      "— this is the person's to sort out: report TELESMA BLOCKED (they switch back to the branch, "
+                      f"or run `{self_command()} improve abandon -m \"<why>\"` on it)")
     prs, main = None, None
     git_mode = ts.git_integration(cfg)
     if git_mode:
@@ -1865,7 +1933,7 @@ def cmd_next(root, args):
     if session.get("suite_due"):
         print(f"TELESMA SUITE DUE ({session['suite_due'].get('reason')}): run `{self_command()} suite` before the next task.")
         return 0
-    pending = ts.pending_changes(root)
+    pending = cycle_changes(root, session)[0]
     if pending:
         print("TELESMA CHANGES PENDING: " + ", ".join(ts.change_order(root, pending)))
         print(f"\nProcess them before the next task (section 0.3): `{self_command()} changes` gives the first one.")
@@ -1908,6 +1976,16 @@ def cmd_next(root, args):
             if not sel["open"]:
                 session.update({"task": None, "status": None})
                 save_session(root, session)
+                cycle = open_cycle(session)
+                if cycle:
+                    print(f"The tasks of improve cycle {cycle['n']} ({cycle['goal']}) are done. Next: "
+                          f"`{self_command()} improve finish -m \"<1-2 sentences: what the change did and why it "
+                          "should move the goal>\"` (Bash tool timeout 600000) — it runs the full suite, measures "
+                          "the goals again and decides by the numbers.")
+                    return 0
+                if session.get("mode") == "improve":
+                    print(f"No unchecked item is left in the plan. Next: `{self_command()} improve next` (section 16).")
+                    return 0
                 print("TELESMA COMPLETE — no unchecked item is left in the active phases. Finish per section 9 "
                       "(final full suite, report, docs/RUNBOOK.md, release proposal).")
                 return 0
@@ -1989,6 +2067,691 @@ def cmd_next(root, args):
     return 0
 
 
+# --- the improve mode (mode 5, section 16; tools/telesma_improve.py) ------------------------
+# A finished plan is improved in cycles against the goals of `## Improve`. The script measures,
+# chooses the goal, opens the cycle's branch, and at the end decides by the numbers whether the
+# branch is merged; the model proposes one hypothesis per cycle and builds it through the usual
+# channel (telesma/changes/ → plan → next / done). Everything a cycle writes — the change request,
+# its plan tasks, the report rows, the code — lives on the cycle's branch, so a rejected attempt
+# leaves the base branch exactly as it was; only the attempt's entry in IMPROVE.md is written there.
+
+def open_cycle(session):
+    c = (session.get("improve") or {}).get("cycle")
+    return c if isinstance(c, dict) and c.get("branch") else None
+
+
+def cycle_changes(root, session):
+    """(the change requests to process now, the ones that wait). Inside an improve cycle only the
+    cycle's own request (`improve-<n>-…`) is processed; any other file in telesma/changes/ is the
+    person's and waits, untouched and uncommitted, until the cycle is closed."""
+    pending = ts.pending_changes(root)
+    cycle = open_cycle(session)
+    if not cycle:
+        return pending, []
+    prefix = f"improve-{cycle['n']}-"
+    return [p for p in pending if p.startswith(prefix)], [p for p in pending if not p.startswith(prefix)]
+
+
+def cmd_session_mode(root, args):
+    mode = (args.id or "").strip()
+    if mode not in ("improve", "plan"):
+        raise Refused("session-mode takes `improve` or `plan`")
+    session = load_session(root)
+    session["mode"] = mode
+    if mode != "improve" and not open_cycle(session):
+        session.pop("improve", None)        # a goal measured for a cycle that was never opened
+    save_session(root, session)
+    print(f"session mode: {mode}")
+    return 0
+
+
+def improve_setup(root):
+    """(config, goals) when the improve mode may run here; Refused with what is missing."""
+    cfg = ts.load_config(root)
+    if ts.git_integration(cfg):
+        raise Refused("the improve mode does not work with `## Integrations → Repository` yet: a cycle is a local "
+                      "branch the script merges, not a pull request. Report it to the person; nothing was changed")
+    if cfg.field("Git", "Auto-commit", "yes").lower() in ("no", "false"):
+        raise Refused("the improve mode needs `## Git → Auto-commit: yes`: a cycle is judged on what is committed")
+    trust = trust_module()
+    if trust is None or ti.SECTION in trust.untrusted(root):
+        raise Refused("the ## Improve section of telesma/config.md is not confirmed on this machine (it is new or "
+                      "it changed) — its commands are not run. Report TELESMA BLOCKED: the person types /exit and "
+                      f"starts `{os.path.join(TELESMA, 'telesma.sh')} {root}` again; it shows the goals and asks once")
+    goal_list, errors = ti.goals(cfg)
+    if errors:
+        raise Refused("## Improve → Goals cannot be read:\n" + "\n".join(f"- {e}" for e in errors))
+    if not goal_list:
+        raise Refused("## Improve has no goal yet — goals are set with the person, in a chat (section 16.1): they "
+                      "start mode 5 once more and it begins with that")
+    return cfg, goal_list
+
+
+def improve_branches(root):
+    r = git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/" + ti.BRANCH_PREFIX, check=False)
+    return [b for b in r.stdout.decode("utf-8", "replace").split("\n") if b.strip()]
+
+
+def tracked_changes(root):
+    """(tracked files that differ from HEAD, untracked files git does not ignore) — machine files aside."""
+    raw = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout.decode("utf-8", "surrogateescape")
+    changed, new = [], []
+    for entry in raw.split("\0"):
+        if len(entry) < 4 or ts.machine_file(entry[3:]):
+            continue
+        (new if entry[:2] == "??" else changed).append(entry[3:])
+    return changed, new
+
+
+def measure_all(root, cfg, goal_list, clean=False):
+    """({goal: number or None}, {goal: why it could not be measured}, {goal: max - min of its runs},
+    [untracked files a measure left]). The value is the median of `Measure runs`. A goal that
+    looks reached by less than its minimal gain is measured once more and takes the worse of the
+    two: one lucky run of a noisy measure must not end the mode (logstat, 2026-12-04: 0.96 s
+    against a target of 1.0 with the same code measured from 0.92 to 1.46).
+    With `clean` (the tree was clean before): a tracked file a measure rewrote — a coverage data
+    file, a report — is put back, so measuring never leaves the tree dirty."""
+    runs = ti.setting(cfg, "Measure runs", 1) or 1
+    values, failed, spread, left = {}, {}, {}, []
+    for g in goal_list:
+        print(f"  measuring {g.name}: {g.command}", flush=True)
+        try:
+            got = ti.measure_runs(root, g, runs)
+            value = ti.median(got)
+            if ti.near_target(g, value):
+                print(f"  {g.name} = {ti.fmt(value)}: at the target by less than its minimal gain — measuring again", flush=True)
+                more = ti.measure_runs(root, g, runs)
+                got += more
+                value = ti.worse(g, value, ti.median(more))
+            values[g.name], spread[g.name] = value, max(got) - min(got)
+        except ti.MeasureError as e:
+            values[g.name], failed[g.name] = None, str(e)
+        if clean:
+            changed, new = tracked_changes(root)
+            if changed:
+                git(root, "checkout", "-q", "--", *changed, check=False)
+                print(f"  Note: `{g.command}` rewrote tracked file(s) {', '.join(changed[:5])} — put back. A measure "
+                      "should write only to ignored or temporary files.")
+            left += [p for p in new if p not in left]
+    return values, failed, spread, left
+
+
+def keep_measurement(root, cfg, session, goal_list, values, spread, sha=None):
+    session["improve_measured"] = {
+        "sha": sha or git(root, "rev-parse", "HEAD").stdout.decode().strip(),
+        "key": ti.measure_key(goal_list, ti.setting(cfg, "Measure runs", 1) or 1), "values": values, "spread": spread}
+
+
+def kept_measurement(root, cfg, session, goal_list):
+    """The last measurement when it still describes HEAD: the same goals and runs, and no file
+    differs from the measured commit but the improve record. None otherwise, or with
+    `Reuse measurements: no`."""
+    if cfg.field(ti.SECTION, "Reuse measurements", "yes").strip().lower() in ("no", "false"):
+        return None
+    kept = session.get("improve_measured")
+    if not isinstance(kept, dict) or not kept.get("sha") or not isinstance(kept.get("values"), dict):
+        return None
+    if kept.get("key") != ti.measure_key(goal_list, ti.setting(cfg, "Measure runs", 1) or 1) \
+            or any(kept["values"].get(g.name) is None for g in goal_list):
+        return None
+    r = git(root, "diff", "--quiet", kept["sha"], "HEAD", "--", ".", *[f":(exclude){f}" for f in ti.STATE_FILES], check=False)
+    return kept if r.returncode == 0 else None
+
+
+def goals_table(goal_list, values):
+    out = []
+    for g in goal_list:
+        v = values.get(g.name)
+        state = "not measured" if v is None else "reached" if g.reached(v) else "open"
+        out.append(f"- {g.name}: {ti.fmt(v)} — target {ti.fmt(g.target)} ({g.direction} is better, minimal gain "
+                   f"{ti.fmt(g.gain)}) — {state}")
+    return "\n".join(out)
+
+
+def improve_next(root, args):
+    session = load_session(root)
+    if session.get("exhausted"):
+        ex = session["exhausted"]
+        print(f"TELESMA BLOCKED — the session stopped on a limit ({ex.get('reason')}, {ex.get('at')}). Report it and "
+              "stop; the next start of the launcher asks the person whether to go on.")
+        return 0
+    blocked_file = os.path.join(root, ts.BLOCKED)
+    if os.path.isfile(blocked_file):
+        print("TELESMA BLOCKED (from telesma/state/BLOCKED.md)\n\n" + (ts.read_text(blocked_file) or "").strip())
+        print("\nResolve this first; when it is resolved, delete telesma/state/BLOCKED.md and run improve next again.")
+        return 0
+    cycle = open_cycle(session)
+    if cycle:
+        print(f"Improve cycle {cycle['n']} ({cycle['goal']}) is open on `{cycle['branch']}` — hypothesis: "
+              f"{cycle['hypothesis']}\nGo on with it: `{self_command()} next` (its change request and tasks), and "
+              f"`{self_command()} improve finish -m \"…\"` when none is left. To give it up: "
+              f"`{self_command()} improve abandon -m \"<why>\"`.")
+        return 0
+    cfg, goal_list = improve_setup(root)
+    if session.get("regression") or session.get("suite_due") or ts.pending_changes(root) \
+            or ts.select(ts.load_plan(root), cfg)["open"]:
+        print("The plan is not finished (open tasks, a change request waiting, or a full suite due) — the improve "
+              f"mode works on a finished plan. Do that first: `{self_command()} next`.")
+        return 0
+    base = current_branch(root)
+    if base in ("", "HEAD") or base.startswith(ti.BRANCH_PREFIX):
+        raise Refused(f"improve cycles start from the project's branch, not from `{base or 'a detached HEAD'}` — "
+                      "the person switches to it")
+    files, excluded = commit_set(root, cfg)
+    stray = [p for p in files if not p.startswith(("telesma/", ".claude/"))]
+    if stray:
+        raise Refused("uncommitted changes in the work tree: " + ", ".join(stray[:8]) + " — a cycle starts from a "
+                      "clean tree (the measurement is of what is committed). If they are not yours: TELESMA BLOCKED")
+    # the goals are the person's and they change over a project's life: every difference from the
+    # goals last recorded is written down before the next cycle is judged against the new ones
+    head_sha = git(root, "rev-parse", "HEAD", check=False).stdout.decode().strip()
+    changed_goals = ti.record_goals(root, goal_list, now().strftime("%Y-%m-%d"), head_sha)
+    if changed_goals:
+        last = [r for r in ti.all_rows(root) if r.get("event") == "goals"][-1]
+        print("Goals of ## Improve changed since the last cycle — recorded in " + ti.LOG + ":\n"
+              + "\n".join("- " + c for c in last["changes"]))
+        if not files:
+            run_checks(root, changed_goals)
+            sha = make_commit(root, changed_goals, [], "Telesma: improve: goals changed",
+                              "\n".join("- " + c for c in last["changes"]), [])
+            record_evidence(root)
+            print(f"committed {sha[:9]}")
+        else:
+            files, excluded = commit_set(root, cfg)
+    if files:
+        # what the launcher wrote at the start (the config merge, delivered guidelines and checks, the
+        # format stamp): in mode 1 the first `done` commits it; here it must not ride on a cycle's
+        # branch, where a rejection would take it away from the base
+        run_checks(root, files)
+        sha = make_commit(root, files, excluded, "Telesma: state: files updated by the launcher", "", [])
+        record_evidence(root)
+        print(f"committed {sha[:9]} — {len(files)} file(s) under telesma/ that the launcher updated")
+    stop = budget_check(root, session, False)
+    if stop is not None:
+        return stop
+    history = ti.rows(root)
+    n = ti.next_cycle(history, improve_branches(root))
+    kept = kept_measurement(root, cfg, session, goal_list)
+    if kept:
+        # the code and the goals are as they were when these numbers were taken: a measure that
+        # trains a model or runs a long benchmark is not paid twice for the same state
+        print(f"Telesma improve: cycle {n} on `{base}` — the code and the goals are as measured at "
+              f"`{kept['sha'][:9]}`; the numbers are reused (`Reuse measurements: no` measures every time)")
+        values, failed, spread, left = dict(kept["values"]), {}, dict(kept.get("spread") or {}), []
+    else:
+        print(f"Telesma improve: cycle {n}, measuring {len(goal_list)} goal(s) on `{base}`", flush=True)
+        values, failed, spread, left = measure_all(root, cfg, goal_list, clean=True)
+        if not failed and not left:
+            keep_measurement(root, cfg, session, goal_list, values, spread)
+            save_session(root, session)
+    if left:
+        text = ("TELESMA BLOCKED\n\nProblem: measuring the goals of ## Improve left file(s) in the project that git "
+                "does not ignore: " + ", ".join(left[:8]) + "\nNeed help with: a measure writes only to temporary or "
+                "ignored files — add them to .gitignore (and delete them), or change the measure script; then "
+                "delete this file.")
+        write_blocked(root, text)
+        print(text)
+        return 0
+    if failed:
+        text = ("TELESMA BLOCKED\n\nProblem: a goal of ## Improve cannot be measured on the code as it is:\n"
+                + "\n".join(f"- {k}: {v}" for k, v in failed.items()) +
+                "\nNeed help with: fix the goal's command in telesma/config.md (or what it needs to run), then "
+                "delete this file.")
+        write_blocked(root, text)
+        print(text)
+        return 0
+    open_goals = [g for g in goal_list if not g.reached(values[g.name])]
+    if not open_goals:
+        session.pop("improve", None)
+        save_session(root, session)
+        print("TELESMA COMPLETE — every goal of ## Improve is at its target:\n" + goals_table(goal_list, values) +
+              "\nReport it (section 9); new goals are the person's to set.")
+        return 0
+    limit = ti.setting(cfg, "Stop after rejected", 3)
+    since = int(session.get("improve_since") or 0)
+    every = ti.all_rows(root)
+    tried_out = [g for g in open_goals
+                 if limit and ti.streak(history, g.name, max(since, ti.goal_since(every, g.name))) >= limit]
+    candidates = [g for g in open_goals if g not in tried_out]
+    if not candidates:
+        return exhaust(root, session, "Stop after rejected",
+                       f"every goal still open was rejected {limit} times in a row ("
+                       + ", ".join(g.name for g in tried_out) + "); telesma/state/IMPROVE.md lists what was tried. "
+                       "A different approach, a lower target or a better measure is the person's call")
+    chosen = max(candidates, key=lambda g: g.gap(values[g.name]))
+    noisy = [g for g in candidates if spread.get(g.name, 0) > g.gain]
+    if chosen in noisy:
+        quiet = [g for g in candidates if g not in noisy]
+        if not quiet:
+            text = ("TELESMA BLOCKED\n\nProblem: the measure is noisier than the gain it is asked to show — "
+                    + "; ".join(f"{g.name}: its runs on the same code differ by {ti.fmt(spread[g.name])}, the minimal "
+                                f"gain is {ti.fmt(g.gain)}" for g in noisy) +
+                    ". A verdict on such numbers would be chance.\nGoals as measured:\n" + goals_table(goal_list, values) +
+                    "\nNeed help with: make the measure steadier (the best of several repeats inside the script, no "
+                    "setup inside the timed part), or raise the goal's minimal gain in telesma/config.md above that "
+                    "difference; then delete this file. More `Measure runs` do not narrow the difference.")
+            write_blocked(root, text)
+            print(text)
+            return 0
+        print("Set aside for this cycle (runs on the same code differ by more than the minimal gain): "
+              + ", ".join(f"{g.name} (±{ti.fmt(spread[g.name])})" for g in noisy))
+        chosen = max(quiet, key=lambda g: g.gap(values[g.name]))
+    head = git(root, "rev-parse", "HEAD").stdout.decode().strip()
+    session["improve"] = {"pending": {"n": n, "goal": chosen.name, "baseline": values, "head": head, "base": base}}
+    save_session(root, session)
+    print(f"\nTELESMA IMPROVE: cycle {n} — goal `{chosen.name}`: {ti.fmt(values[chosen.name])} now, target "
+          f"{ti.fmt(chosen.target)} ({chosen.direction} is better; a change counts from a gain of {ti.fmt(chosen.gain)}).")
+    if abs(chosen.target - values[chosen.name]) < chosen.gain:
+        print(f"Note: the target is nearer ({ti.fmt(abs(chosen.target - values[chosen.name]))}) than the minimal gain "
+              f"({ti.fmt(chosen.gain)}): a change that reaches the target counts here even with a smaller gain "
+              "(the result is measured twice and the worse number decides).")
+    print("\n## Goals\n\n" + goals_table(goal_list, values))
+    if tried_out:
+        print("\nSet aside after " + str(limit) + " rejected attempts in a row: " + ", ".join(g.name for g in tried_out))
+    print("\n## What was tried for this goal\n\n" + ti.history_text(root, chosen.name))
+    current = model_since(root, session.get("started"))
+    older = ti.by_other_model(history, current, chosen.name) if current else []
+    if older:
+        print("\n" + ti.retry_note(older, current) + " An idea you can now build better may be taken "
+              "again: `improve begin … --again \"another model: <what you do differently>\"`. A way the numbers "
+              "refuted (the time is not there) stays refuted.")
+    print(f"\nMore, when you need it (section 16.5): `{self_command()} improve history --goal \"{chosen.name}\"` "
+          "(every attempt with its conclusion)"
+          + (f"; `{self_command()} improve details` (where the number comes from)" if ti.diagnostics(cfg) else "") + ".")
+    protected = ti.measure_files(root, goal_list, cfg) + ti.protected_patterns(cfg)
+    print("\n## Then\n\nFind ONE change that should move this goal (read the code the measure exercises; "
+          "section 16.2). Never touch what measures"
+          + (" (" + ", ".join(protected) + ")" if protected else "") + " and never weaken a test. Then open the cycle:\n"
+          f"`{self_command()} improve begin --hypothesis \"<one sentence: what you change and why it moves the number>\" "
+          "--scope \"<files or area>\"`")
+    return 0
+
+
+def improve_begin(root, args):
+    session = load_session(root)
+    if open_cycle(session):
+        raise Refused(f"improve cycle {open_cycle(session)['n']} is already open — finish or abandon it first")
+    cfg, goal_list = improve_setup(root)
+    pending = (session.get("improve") or {}).get("pending")
+    head = git(root, "rev-parse", "HEAD").stdout.decode().strip()
+    files, _ = commit_set(root, cfg)
+    if not pending or pending.get("head") != head or files or current_branch(root) != pending.get("base"):
+        raise Refused(f"no measured goal is waiting for this state of the code — run `{self_command()} improve next` "
+                      "first (and leave the files alone until the cycle is open)")
+    hypothesis, scope = ti.one_line(args.hypothesis), ti.one_line(args.scope, 200)
+    if len(hypothesis) < 15 or not scope:
+        raise Refused("--hypothesis is one full sentence (what changes and why the number moves), --scope the files "
+                      "or the area it touches")
+    goal = pending["goal"]
+    again = ti.one_line(args.again)
+    rep = ti.repeated(ti.rows(root), goal, hypothesis)
+    if rep and not again:
+        raise Refused(f"this repeats the hypothesis rejected in cycle {rep['cycle']} ({rep.get('reason')}): "
+                      f"\"{ti.one_line(rep.get('hypothesis'), 200)}\". Take another way — or, when it really differs, "
+                      "add `--again \"<what is different this time>\"`")
+    n = pending["n"]
+    branch = f"{ti.BRANCH_PREFIX}{n}-{ti.slug(goal)}"
+    if git(root, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False).returncode == 0:
+        raise Refused(f"the branch `{branch}` exists already — run `{self_command()} improve next` again")
+    git(root, "checkout", "-q", "-b", branch)
+    session["improve"] = {"cycle": {"n": n, "goal": goal, "hypothesis": hypothesis, "scope": scope, "again": again,
+                                    "branch": branch, "base": pending["base"], "base_sha": head,
+                                    "baseline": pending["baseline"], "suite_red": 0,
+                                    "opened": now().isoformat(timespec="seconds")}}
+    save_session(root, session)
+    request = f"telesma/changes/improve-{n}-{ti.slug(goal)}.md"
+    print(f"Improve cycle {n} is open on `{branch}` (goal `{goal}`).\n\n## Then\n\n"
+          f"1. Write the change request `{request}` (the format of telesma/changes/EXAMPLE.md; `kind: correction`, or "
+          "`feature` when it adds something): what changes, why it should move the goal, what must stay as it is.\n"
+          f"2. `{self_command()} changes` → edit PLAN.md (section 0.3) → `{self_command()} changes-done …`.\n"
+          f"3. `{self_command()} next` / `done` for its tasks.\n"
+          f"4. `{self_command()} improve finish -m \"<conclusion>\"` — the full suite, the goals measured again, the "
+          "verdict.\nEverything stays on this branch until the numbers say it is merged.")
+    return 0
+
+
+def telesma_version():
+    """The release this copy of Telesma is (a package's stamp, a clone's nearest tag), or ""."""
+    try:
+        with open(os.path.join(TELESMA, ".telesma-install"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("version: "):
+                    return line[9:].strip()
+    except OSError:
+        pass
+    if os.path.exists(os.path.join(TELESMA, ".git")):
+        r = subprocess.run(["git", "-C", TELESMA, "describe", "--tags", "--always", "--dirty"], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout.strip()
+    return ""
+
+
+def model_since(root, since):
+    """The model that did most of the work in this project's transcripts since `since`, or ""."""
+    try:
+        return tu.main_model(tu.usage(root, since)) or ""
+    except Exception:                    # noqa: BLE001 — a record field, never a refusal
+        return ""
+
+
+def improve_row(root, cycle, goal_list, verdict, reason, after, ref, conclusion, keep=""):
+    """The attempt with what a later reader needs to judge it again: the goal as it was defined,
+    who made it (model, Telesma), the commit it started from and where its code is kept."""
+    chosen = next((g for g in goal_list if g.name == cycle["goal"]), None)
+    row = {"cycle": cycle["n"], "date": now().strftime("%Y-%m-%d"), "goal": cycle["goal"],
+           "hypothesis": cycle.get("hypothesis", ""), "scope": cycle.get("scope", ""), "again": cycle.get("again", ""),
+           "verdict": verdict, "reason": reason, "before": cycle.get("baseline") or {}, "after": after, "ref": ref,
+           "conclusion": ti.one_line(conclusion), "base": cycle.get("base", ""), "base_sha": cycle.get("base_sha", ""),
+           "model": model_since(root, cycle.get("opened")), "telesma": telesma_version(), "format": format_version(root)}
+    if chosen:
+        row["goal_def"] = ti.goal_def(chosen)
+    if keep:
+        row["keep"] = keep
+    return row
+
+
+def improve_close(root, cfg, session, goal_list, cycle, verdict, reason, after, conclusion):
+    """Back on the base branch (merged or not), the attempt written and committed there, old
+    rejected branches removed. The cycle leaves the session before anything can fail half-way."""
+    base, branch = cycle["base"], cycle["branch"]
+    ref, keep = branch, ""
+    if verdict != "accepted":
+        # the code of a rejected attempt outlives its branch: a ref nothing prunes
+        keep = f"{ti.KEEP_PREFIX}{cycle['n']}"
+        if git(root, "update-ref", keep, f"refs/heads/{branch}", check=False).returncode != 0:
+            keep = ""
+    with ghf.machine_files_kept(root):
+        git(root, "checkout", "-q", base)
+        if verdict == "accepted":
+            message = (f"Telesma: improve {cycle['n']} — {cycle['goal']}: "
+                       f"{ti.fmt((cycle.get('baseline') or {}).get(cycle['goal']))} → {ti.fmt(after.get(cycle['goal']))}\n\n"
+                       f"Hypothesis: {cycle['hypothesis']}\n"
+                       f"Measurements: {ti.numbers_text(goal_list, cycle.get('baseline') or {}, after)}\n\n{ts.FOOTER}\n")
+            r = git(root, "merge", "--no-ff", "-q", "-m", message, branch, check=False)
+            if r.returncode != 0:
+                git(root, "merge", "--abort", check=False)
+                git(root, "checkout", "-q", branch)
+                raise Refused(f"`{branch}` gained ({reason}) but does not merge into `{base}` — the base moved while "
+                              "the cycle ran:\n" + tail((r.stdout + r.stderr).decode("utf-8", "replace"), 12) +
+                              "\nThis is the person's: report TELESMA BLOCKED; the branch is intact and still open")
+            ref = git(root, "rev-parse", "--short=9", "HEAD").stdout.decode().strip()
+            git(root, "branch", "-q", "-d", branch, check=False)
+    session.pop("improve", None)
+    session.update({"task": None, "status": None})
+    for k in ("suite_due", "regression", "change"):
+        session.pop(k, None)
+    save_session(root, session)
+    row = improve_row(root, cycle, goal_list, verdict, reason, after, ref, conclusion, keep)
+    written = ti.record(root, row, goal_list)
+    try:
+        run_checks(root, written)
+        sha = make_commit(root, written, [], short_subject(f"Telesma: improve {cycle['n']} — {cycle['goal']}: {verdict} "
+                                                           f"({reason})"), ti.entry(row, goal_list), [])
+        record_evidence(root)
+        print(f"committed {sha[:9]} — the attempt is in {ti.LOG}")
+    except Refused as e:
+        print(f"Note: the attempt is written to {ti.LOG} but was not committed ({e}); the next commit carries it.")
+    keep = ti.setting(cfg, "Keep rejected branches", 10)
+    if keep is not None:
+        numbered = sorted((int(m.group(1)), b) for b in improve_branches(root)
+                          for m in [re.match(re.escape(ti.BRANCH_PREFIX) + r"(\d+)-", b)] if m)
+        for _, b in (numbered[:-keep] if keep else numbered):
+            git(root, "branch", "-q", "-D", b, check=False)
+    return row
+
+
+def cycle_or_refuse(root, session):
+    cycle = open_cycle(session)
+    if not cycle:
+        raise Refused(f"no improve cycle is open — `{self_command()} improve next` starts one")
+    if current_branch(root) != cycle["branch"]:
+        raise Refused(f"improve cycle {cycle['n']} lives on `{cycle['branch']}`, you are on `{current_branch(root)}` — "
+                      "the person switches back; report TELESMA BLOCKED")
+    return cycle
+
+
+def improve_finish(root, args):
+    session = load_session(root)
+    cycle = cycle_or_refuse(root, session)
+    cfg, goal_list = improve_setup(root)
+    if not (args.message or "").strip():
+        raise Refused("-m: the conclusion, 1-2 sentences — what the change did and why it should move the goal "
+                      "(it is what the next cycle reads when this one is rejected)")
+    chosen = next((g for g in goal_list if g.name == cycle["goal"]), None)
+    if chosen is None:
+        raise Refused(f"the goal `{cycle['goal']}` of this cycle is no longer in ## Improve — "
+                      f"`{self_command()} improve abandon -m \"the goal was removed\"`")
+    if session.get("task") or cycle_changes(root, session)[0] or ts.select(ts.load_plan(root), cfg)["open"]:
+        raise Refused(f"the cycle's work is not finished (a task or a change request is open) — `{self_command()} next`; "
+                      f"or give the cycle up with `{self_command()} improve abandon -m \"<why>\"`")
+    files, _ = commit_set(root, cfg)
+    if files:
+        raise Refused("uncommitted changes: " + ", ".join(files[:8]) + f" — commit them through `{self_command()} "
+                      "commit --kind changes -m \"…\"` (or remove them); the measurement is of what is committed")
+    if not git(root, "rev-list", "--max-count=1", f"{cycle['base_sha']}..HEAD").stdout.strip():
+        raise Refused(f"nothing was committed in this cycle — `{self_command()} improve abandon -m \"<why>\"` when "
+                      "there is nothing to try")
+    print(f"Telesma improve finish: cycle {cycle['n']} ({cycle['goal']})", flush=True)
+    # what the goals are judged on is not the cycle's to change, whichever tool wrote it (the guard
+    # sees Edit and Write only): a cycle that did is rejected before anything is measured
+    changed = git(root, "diff", "--name-only", "-z", cycle["base_sha"], "HEAD").stdout.decode("utf-8", "surrogateescape")
+    patterns = ti.protected_patterns(cfg)
+    fixed = set(ti.measure_files(root, goal_list, cfg))
+    touched = [p for p in changed.split("\0") if p and (p in fixed or ti.is_protected(p, patterns))]
+    if touched:
+        reason = "changed what measures: " + ", ".join(touched[:6])
+        row = improve_close(root, cfg, session, goal_list, cycle, "rejected", reason, {}, args.message)
+        print(f"\nTELESMA IMPROVE REJECTED: cycle {row['cycle']} — {reason}. Files a goal's command names and "
+              f"`## Improve → Protected paths` stay as the person left them. The work stays on `{row['ref']}`; "
+              f"`{cycle['base']}` is as it was.\nNext, now: `{self_command()} improve next`")
+        return 0
+    full = suite_command(root, cfg)
+    if full is None:
+        print("  Note: the project has no test command — the verdict rests on the measurements alone.")
+    else:
+        print(f"  full suite: {full}", flush=True)
+        out, rc, secs = run_suite(root, full)
+        counts = ts.parse_counts(out)
+        inherited = baseline_failures(ts.read_text(os.path.join(root, ts.REPORT)) or "")
+        green = (rc == 0 and not zero_tests(out)) or (rc not in (0, -1) and inherited is not None
+                                                      and counts is not None and counts["fail"] <= inherited)
+        if not green:
+            cycle["suite_red"] = int(cycle.get("suite_red", 0)) + 1
+            save_session(root, session)
+            if cycle["suite_red"] < ti.SUITE_TRIES:
+                raise Refused(f"the full suite is red on the cycle's branch (run {cycle['suite_red']} of "
+                              f"{ti.SUITE_TRIES}):\n{tail(out, 40)}\nFix the cause, `{self_command()} commit --kind "
+                              f"regression -m \"<what broke and why>\"`, then improve finish again. After "
+                              f"{ti.SUITE_TRIES} red runs the attempt is rejected")
+            print(tail(out, 20))
+            row = improve_close(root, cfg, session, goal_list, cycle, "rejected", "tests", {}, args.message)
+            print(f"\nTELESMA IMPROVE REJECTED: cycle {row['cycle']} — the full suite stayed red after "
+                  f"{ti.SUITE_TRIES} runs. The work stays on `{row['ref']}`; `{cycle['base']}` is as it was.\n"
+                  f"Next: `{self_command()} improve next`")
+            return 0
+        print(f"  green ({secs} s)")
+    after, failed, after_spread, left = measure_all(root, cfg, goal_list, clean=True)
+    tip = git(root, "rev-parse", "HEAD").stdout.decode().strip()
+    for name, why in failed.items():
+        print(f"  {name} could not be measured: {why}")
+    if left:
+        print("  Note: measuring left file(s) git does not ignore: " + ", ".join(left[:8]) + " — the next cycle "
+              "will not start until they are ignored or gone.")
+    before = cycle.get("baseline") or {}
+    verdict, reason = ti.verdict(chosen, goal_list, before, after)
+    if verdict == "accepted" and not failed and not left:
+        keep_measurement(root, cfg, session, goal_list, after, after_spread, tip)   # the merged tree is this one
+    row = improve_close(root, cfg, session, goal_list, cycle, verdict, reason, after, args.message)
+    print("\n## Measurements\n\n" + "\n".join(
+        f"- {g.name}: {ti.fmt(before.get(g.name))} → {ti.fmt(after.get(g.name))}"
+        + (" (reached)" if after.get(g.name) is not None and g.reached(after[g.name]) else "") for g in goal_list))
+    if verdict == "accepted":
+        print(f"\nTELESMA IMPROVE ACCEPTED: cycle {row['cycle']} merged into `{cycle['base']}` ({row['ref']}).")
+    else:
+        print(f"\nTELESMA IMPROVE REJECTED: cycle {row['cycle']} — {reason}. The work stays on `{row['ref']}`; "
+              f"`{cycle['base']}` is as it was (the plan, the report and telesma/changes/ too).")
+    print(f"Next, now: `{self_command()} improve next` — the loop goes on by itself until the script says TELESMA "
+          "COMPLETE or TELESMA BLOCKED; do not stop to ask whether to continue.")
+    return 0
+
+
+def improve_abandon(root, args):
+    session = load_session(root)
+    if not open_cycle(session):
+        if (session.get("improve") or {}).get("pending"):
+            session.pop("improve", None)
+            save_session(root, session)
+            print("The measured goal was dropped; no cycle was open.")
+            return 0
+        raise Refused("no improve cycle is open")
+    cycle = cycle_or_refuse(root, session)
+    if not (args.message or "").strip():
+        raise Refused("-m: why the cycle is given up (it is what the next cycle reads)")
+    cfg = ts.load_config(root)
+    goal_list, _ = ti.goals(cfg)
+    files, excluded = commit_set(root, cfg)
+    if files:
+        # work in progress is kept on the branch, never discarded and never merged
+        make_commit(root, files, excluded, short_subject(f"Telesma: improve {cycle['n']} — work in progress at abandon"),
+                    "", [])
+    row = improve_close(root, cfg, session, goal_list, cycle, "rejected", "abandoned", {}, args.message)
+    print(f"TELESMA IMPROVE REJECTED: cycle {row['cycle']} abandoned. The work stays on `{row['ref']}`; "
+          f"`{cycle['base']}` is as it was.\nNext: `{self_command()} improve next`")
+    return 0
+
+
+def improve_status(root, args):
+    cfg, goal_list = improve_setup(root)
+    values, failed, spread, _ = measure_all(root, cfg, goal_list)
+    print(goals_table(goal_list, values))
+    wide = [f"{g.name} ±{ti.fmt(spread[g.name])} (minimal gain {ti.fmt(g.gain)})" for g in goal_list
+            if spread.get(g.name, 0) > g.gain]
+    if wide:
+        print("Noisier than the minimal gain: " + ", ".join(wide))
+    for name, why in failed.items():
+        print(f"{name}: {why}")
+    session = load_session(root)
+    limit = ti.setting(cfg, "Stop after rejected", 3)
+    history, since = ti.rows(root), int(session.get("improve_since") or 0)
+    for g in goal_list:
+        n = ti.streak(history, g.name, max(since, ti.goal_since(ti.all_rows(root), g.name)))
+        if limit and n and values.get(g.name) is not None and not g.reached(values[g.name]):
+            print(f"{g.name}: rejected {n} time(s) in a row of the {limit} that set a goal aside (counted since the "
+                  "person last said to go on or changed the goal)" + (" — set aside: the next `improve next` stops on it" if n >= limit else ""))
+    said = ti.notes(ti.all_rows(root))
+    if said:
+        print("Notes for the cycles (`improve note --drop <n>` withdraws one):\n" + "\n".join(ti.note_line(r) for r in said))
+    if ti.diagnostics(cfg):
+        print(f"Where the numbers come from: `{self_command()} improve details`")
+    cycle = open_cycle(session)
+    if cycle:
+        print(f"Open cycle {cycle['n']} ({cycle['goal']}) on `{cycle['branch']}`.")
+    return 0
+
+
+def improve_note(root, args):
+    """A note for the cycles, written to the record: what a goal is for, where to begin, what not to
+    try, which earlier goal a renamed one follows. The person's words, from the goals conversation."""
+    session = load_session(root)
+    if open_cycle(session):
+        raise Refused("a cycle is open — the record is written on the project's branch. Finish or abandon the cycle first")
+    if current_branch(root).startswith(ti.BRANCH_PREFIX):
+        raise Refused("this is a cycle's branch — notes are written on the project's branch")
+    date = now().strftime("%Y-%m-%d")
+    every = ti.all_rows(root)
+    if args.drop:
+        if not args.drop.isdigit():
+            raise Refused("--drop takes the number of a note (`improve status` lists them)")
+        written = ti.drop_note(root, int(args.drop), date)
+        if not written:
+            raise Refused(f"there is no note {args.drop} in force")
+        subject, body = "Telesma: improve: note withdrawn", f"note {args.drop}"
+    else:
+        text = (args.message or "").strip()
+        if not text:
+            raise Refused('improve note takes the note: -m "<one or two sentences>" [--goal NAME] [--follows OLD_NAME]')
+        goal_list, _ = ti.goals(ts.load_config(root))
+        names = [g.name for g in goal_list]
+        if args.goal and args.goal not in names:
+            raise Refused(f"`{args.goal}` is not a goal of ## Improve (goals: " + (", ".join(names) or "none") + ")")
+        if args.follows:
+            if not args.goal:
+                raise Refused("--follows goes with --goal: which goal follows the old one")
+            if args.follows == args.goal or args.follows not in ti.known_goals(every):
+                raise Refused(f"`{args.follows}` is not an earlier goal of the record (known: "
+                              + (", ".join(sorted(n for n in ti.known_goals(every) if n != args.goal)) or "none") + ")")
+        n, written = ti.add_note(root, date, text, args.goal, args.follows)
+        subject, body = "Telesma: improve: note", ti.note_line(ti.notes(ti.all_rows(root))[-1])[2:]
+    run_checks(root, written)
+    sha = make_commit(root, written, [], subject, body, [])
+    record_evidence(root)
+    print(f"{body}\ncommitted {sha[:9]} — `improve next` shows it with the goal")
+    return 0
+
+
+DETAILS_LINES = 120
+
+
+def improve_details(root, args):
+    """Runs `## Improve → Diagnostics` and prints the end of what it says. Reads only; no verdict."""
+    cfg, _ = improve_setup(root)
+    command = ti.diagnostics(cfg)
+    if not command:
+        raise Refused("`## Improve → Diagnostics` names no command — there is no breakdown in this project. Read the "
+                      "measure's code, or propose such a command to the person in the goals conversation")
+    argv = [ti.BASH, "-c", command] if ti.BASH else command
+    try:
+        r = subprocess.run(argv, shell=not ti.BASH, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=ti.MEASURE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Refused(f"`{command}` did not finish within {ti.MEASURE_TIMEOUT} s")
+    lines = r.stdout.decode("utf-8", "replace").rstrip().split("\n")
+    if len(lines) > DETAILS_LINES:
+        print(f"(the last {DETAILS_LINES} of {len(lines)} lines)")
+    print("\n".join(l[:240] for l in lines[-DETAILS_LINES:]))
+    if r.returncode != 0:
+        print(f"`{command}` ended with exit {r.returncode}")
+    return 0
+
+
+def improve_history(root, args):
+    """The record as a timeline — reads only, measures nothing, needs no confirmation."""
+    history = ti.rows(root)
+    if not ti.all_rows(root):
+        print("No improve cycle was run in this project yet.")
+        return 0
+    if args.retry:
+        current = args.model or model_since(root, load_session(root).get("started"))
+        found = ti.by_other_model(history, current, args.goal)
+        print(ti.retry_note(found, current) if current and found else f"No rejected attempt by another model than {current}."
+              if current else "The model working now is not known here (give it with --model); every rejected attempt:")
+        for r in found:
+            b, a = (r.get("before") or {}).get(r["goal"]), (r.get("after") or {}).get(r["goal"])
+            print(f"- cycle {r['cycle']} [{r['date']}] `{r['goal']}` · {r.get('model') or 'model not recorded'} · "
+                  f"{r.get('reason')} ({ti.fmt(b)} → {ti.fmt(a)}) · `{r.get('keep') or r.get('ref')}`\n"
+                  f"    hypothesis: {ti.one_line(r.get('hypothesis'), 300)}\n"
+                  f"    conclusion: {ti.one_line(r.get('conclusion'), 300)}")
+        if not found:
+            print("- none")
+        return 0
+    lines = ti.timeline(root, args.goal, args.since, args.until, args.verdict, args.model)
+    print("\n".join(lines) if lines else "Nothing in the record matches.")
+    if not (args.goal or args.since or args.until or args.verdict or args.model):
+        acc = sum(1 for r in history if r.get("verdict") == "accepted")
+        print(f"\n{len(history)} attempt(s): {acc} accepted, {len(history) - acc} rejected. Filters: --goal NAME, "
+              "--since / --until YYYY-MM-DD, --verdict accepted|rejected, --model TEXT; --retry lists the rejected "
+              "attempts another model made. A rejected attempt's code: `git diff <base>...<its ref>`.")
+    return 0
+
+
+def cmd_improve(root, args):
+    subs = {"next": improve_next, "begin": improve_begin, "finish": improve_finish, "abandon": improve_abandon,
+            "status": improve_status, "history": improve_history, "note": improve_note, "details": improve_details}
+    if args.id not in subs:
+        raise Refused("improve takes: " + ", ".join(subs))
+    return subs[args.id](root, args)
+
+
 # --- main -----------------------------------------------------------------------------------
 
 class Args:
@@ -1998,6 +2761,9 @@ class Args:
         self.source, self.detected_by, self.withdrawn, self.cont = None, None, False, False
         self.e2e = []
         self.contested = ""
+        self.hypothesis, self.scope, self.again = "", "", ""
+        self.goal, self.since, self.until, self.verdict, self.model, self.retry = "", "", "", "", "", False
+        self.follows, self.drop = "", ""
 
 
 def parse(argv):
@@ -2033,6 +2799,11 @@ def parse(argv):
             a.contested = next(it, "")
             if not a.contested.strip():
                 raise Refused("--contested takes the reason, in quotes")
+        elif x in ("--hypothesis", "--scope", "--again", "--goal", "--since", "--until", "--verdict", "--model",
+                   "--follows", "--drop"):
+            setattr(a, x[2:], next(it, ""))
+        elif x == "--retry":
+            a.retry = True
         elif x == "--e2e-not-run":
             v = next(it, "")
             if not v or v.startswith(("/", "-")) or ".." in v.split("/"):
@@ -2042,7 +2813,7 @@ def parse(argv):
             raise Refused(f"unknown option {x}")
         elif a.command is None:
             a.command = x
-        elif a.command in ("done", "changes-done", "release") and a.id is None:
+        elif a.command in ("done", "changes-done", "release", "improve", "session-mode") and a.id is None:
             a.id = x
         else:
             raise Refused(f"unexpected argument {x}")
@@ -2054,7 +2825,8 @@ def main(argv):
         a = parse(argv)
         commands = {"next": cmd_next, "done": cmd_done, "commit": cmd_commit, "suite": cmd_suite,
                     "changes": cmd_changes, "changes-done": cmd_changes_done, "session-start": cmd_session_start,
-                    "release": cmd_release, "e2e-ran": cmd_e2e_ran}
+                    "release": cmd_release, "e2e-ran": cmd_e2e_ran, "improve": cmd_improve,
+                    "session-mode": cmd_session_mode}
         if a is None or a.command not in commands:
             sys.stdout.write(__doc__)
             return 2

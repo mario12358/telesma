@@ -355,7 +355,10 @@ After ALL questions are answered and the contradictions and assumptions are reso
      it sets the module map (directory → responsibility), the API response/error format, naming
      conventions and the layering pattern — the result recorded in PROJECT_CONTEXT.md (sections Architecture +
      Key decisions). Without it, cross-cutting things are decided implicitly by the first task that
-     touches them, and later ones may decide differently (especially after auto-compact)
+     touches them, and later ones may decide differently (especially after auto-compact).
+     It also makes the commands of `## Tests` runnable — the manifest, the configuration of the
+     linter and of the test runner, one first test: `done` runs those commands from this task on,
+     and a command that cannot start refuses the commit
    - Dependencies between tasks `(requires: X.X)`
    - **References to the documentation `(spec: file.md)`** — which documents are the source of requirements for the task. An answer of the clarification is cited as `(spec: QUESTIONS.md Q15)`: `next` prints that entry from `telesma/state/QUESTIONS.md`
    - **Technology tags `(tech: tag1, tag2)`** — match them to each task based on `GUIDELINES_INDEX` (in the prompt) and the task's context (backend/frontend/db/etc.). Use only tags from the index. Purely configuration/design tasks may have no `(tech: ...)` — then only `general.md` gets loaded.

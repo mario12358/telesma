@@ -39,6 +39,7 @@ templates/
 │   ├── MODE_BUGFIX.md             Section 11 (mode 2)
 │   ├── MODE_REVIEW.md             Section 12 (mode 3)
 │   ├── MODE_ARTIFACTS.md          Section 14 (mode 4)
+│   ├── MODE_IMPROVE.md            Section 16 (mode 5): goals with the person, cycles against them
 │   └── CHECKS.md                  Section 19 (only with ## Checks → Enabled: yes)
 ├── PLAN_TEMPLATE.md               Plan format: phases, tasks, dependencies, tags, AC lines
 ├── REPORT.md, PROJECT_CONTEXT.md  State-file templates (structure is parsed — see below)
@@ -86,8 +87,11 @@ tools/
 ├── telesma-task.py                  The task loop's mechanics for the model: next (task + context, terminal
 │                                  states, reservation), done (tests, checks, tick, Task history row, commit),
 │                                  commit --kind, suite (full suite, Test status, phase tag, regression gate),
-│                                  changes / changes-done; runs from this clone, never copied into a project
+│                                  changes / changes-done, improve next / begin / finish / abandon (mode 5);
+│                                  runs from this clone, never copied into a project
 ├── telesma_state.py               Shared plan / config / report reading (the launcher's plan check and next)
+├── telesma_improve.py             The improve mode (mode 5) for the task tool: goals of ## Improve, measuring,
+│                                  the verdict by the numbers, the record of attempts (IMPROVE.md, IMPROVE.jsonl)
 ├── telesma_review.py              The independent review of ## Review for `done`: the task's plan lines and diff
 │                                  to a second model (an OpenAI-format endpoint or a separate `claude -p`), verdict, log
 ├── telesma_github.py              The GitHub flow of section 17 for the task tool: PR list, required checks,
@@ -122,7 +126,7 @@ examples/example-plan.md           Example plan
   `tools/telesma-survey.py`; permission mode `default` with an `Edit(telesma/**)` allow rule;
 - clarification (`Clarified: no`): `CLARIFY.md` (+ an `ADOPTED: yes` line for adopted projects);
 - implementation modes: `CORE.md` + `INTERACTIVE.md` + the mode file (`MODE_BUGFIX.md`,
-  `MODE_REVIEW.md`, `MODE_ARTIFACTS.md`; mode 1 has none) + `CHECKS.md` when checks are enabled +
+  `MODE_REVIEW.md`, `MODE_ARTIFACTS.md`, `MODE_IMPROVE.md`; mode 1 has none) + `CHECKS.md` when checks are enabled +
   each configured integration's `INSTRUCTIONS.md` (appended after the mode block, so a project
   without integrations pays no tokens for them);
 - `TASK_TOOL: python3 <clone>/tools/telesma-task.py` for the implementation modes and the survey,
@@ -225,6 +229,19 @@ is written in the user's `Language`; the structure is always English.
   `session-start`, the task tool counts and, past a limit, writes BLOCKED.md and marks the session;
   the guard then refuses everything but reads (with an integration too). Going on is the person's
   answer at the next start of the launcher, never the agent's.
+- **The improve mode never grades itself** (mode 5, `## Improve`, `tools/telesma_improve.py`): a goal
+  is a number a command prints, measured by the task tool before and after a cycle; the verdict is
+  the numbers (the chosen goal gained its minimal gain or reached a target nearer than that, no other goal lost more than its own), never
+  the model's opinion. A cycle lives on its own branch `telesma/improve/<n>-<goal>` — code, change
+  request, plan tasks, history rows — and reaches the base only by the script's merge; a rejected
+  cycle leaves the base byte-identical except for its entry in `telesma/state/IMPROVE.md` /
+  `IMPROVE.jsonl`, which only the script writes (accepted and rejected alike; the one-line lists of
+  rejected hypotheses, of goal changes and of the person's notes (`improve note`) never rotate; an attempt carries the goal as defined then,
+  the model, the Telesma version and its base commit, and a rejected attempt's code stays under
+  `refs/telesma/improve/<n>`). `## Improve` is under the trust gate; the guard refuses an
+  edit of the record, of the project files a goal's command (or `Diagnostics`) names and of `Protected paths`, and a
+  cycle whose commits changed one of those is rejected unmeasured. Goals are the person's: the
+  model proposes them in a chat, and a session never starts a cycle on goals nobody confirmed here.
 - **Telemetry is off by default**; it sends only after an explicit per-machine opt-in, to the shared
   Telesma hub (opt-in file `~/.config/telesma/hub`, never a committed `Send: yes` alone; no sender
   name, no directory name) or to the user's own server (https only, and only after the
@@ -271,7 +288,7 @@ Two independent numbers:
 
 - **Release version** (`vX.Y.Z` git tag, `CHANGELOG.md`) — what users install.
 - **`TELESMA_FORMAT`** in `telesma.sh` — internal state-format / migration counter, stored per
-  project in `telesma/state/.telesma-version`. Currently **24**. Bump it when a project's files need a
+  project in `telesma/state/.telesma-version`. Currently **25**. Bump it when a project's files need a
   migration, *and* when an instruction change should be measurable (telemetry tells "before" from
   "after" by this number). The format gate in the launcher runs before anything creates, reads or
   writes a file in the project: 18 = the first public format (the layout every later number
@@ -286,7 +303,9 @@ Two independent numbers:
   before the loop (`## Sandbox → Limits asked`, through the merge; `KNOWN_LIMITS` in `sandbox.py`),
   an e2e test the session cannot run waits for the person (`done --e2e-not-run`, `e2e-ran`, `release`
   refuses meanwhile), `## Tests` is set at clarification, and findings of the code as adopted may be
-  accepted as inherited by the person (`telesma-checks.py --inherit`, at the adoption start).
+  accepted as inherited by the person (`telesma-checks.py --inherit`, at the adoption start),
+  25 = the improve mode (mode 5, section 16; `## Improve` reaches an older config through the merge
+  with no goal, `telesma/state/IMPROVE.md` appears with the first cycle).
   A new step is one `case` line in the gate's loop.
 
 ## Tests
@@ -310,6 +329,9 @@ state files as they were, the 0-tests guard, the trust record, check evidence, t
 `test-guard.py` (what the guard refuses and lets through, when it is off, its registration),
 `test-github-flow.py` (a fake `gh` and a local bare `origin`: PRs, merge on green, WAITING, PR fix,
 the phase on main and its state PR, a chain re-pointed and rebased, side PRs, a closed PR),
+`test-improve.py` (mode 5 on temp git projects whose goals are numbers in files: goal parsing, the
+verdict, a rejected cycle leaving the base as it was, the record, the repeat refusal, a merge, a red
+suite, abandon, the stop, what the guard protects),
 `test-sandbox.py` (`## Sandbox` → the settings: fixed values, stack / check / GitHub hosts, the
 person's additions kept, `Enabled: no` removing only Telesma's own key, the trust section).
 A parser change comes with a fixture that would have failed before it. The benchmark
@@ -328,6 +350,7 @@ A parser change comes with a fixture that would have failed before it. The bench
 ./telesma.sh /path/to/project -m 2       # bugfix chat (forces -i)
 ./telesma.sh /path/to/project -m 3       # code review chat (forces -i)
 ./telesma.sh /path/to/project -m 4       # visual artifact backfill (autonomous)
+./telesma.sh /path/to/project -m 5       # improve: cycles against the goals of ## Improve (a chat that sets them when there are none, or on the answer `g` at the start)
 ./telesma.sh --repair /path/to/project         # repair state files from git history, no Claude
 ./telesma.sh --home [folder]                   # start menu of the desktop shortcut: new idea or a project
 ./telesma.sh --doctor [project]                # what this machine still needs (git, python3, claude, sign-in; the project's tools)
@@ -346,7 +369,8 @@ except `spec/ux_ui/LINKS.md`; adopted projects also hold `spec/AS_BUILT.md`, the
 `changes/` and `changes/processed/`; `state/` (`PLAN.md`,
 `REPORT.md`, `PROJECT_CONTEXT.md`, `SPEC_INDEX.md`, `QUESTIONS.md`, write-only logs `DECISIONS.md` /
 `BUGFIXES.md` / `REVIEWS.md`, read-write `BACKLOG.md`, archives `*_ARCHIVE.md`, `SECURITY_MAP.md`,
-`CHECK_EXCEPTIONS.md`, `CHECKS.jsonl`, `PERMISSIONS.jsonl`, `SPECKY.md`, `.telesma-version`,
+`CHECK_EXCEPTIONS.md`, `CHECKS.jsonl`, `PERMISSIONS.jsonl`, `SPECKY.md`, `IMPROVE.md` / `IMPROVE.jsonl`
+(mode 5), `.telesma-version`,
 `.telesma-manifest`); `guidelines/`; `checks/`; `artifacts/`. Outside it only what has to be
 elsewhere: `.claude/settings.local.json` and `.claude/hooks/` (Claude Code looks for them there;
 synced from config) and the project's own documentation, `docs/test-scenarios/vX.Y.Z.md` and

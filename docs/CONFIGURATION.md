@@ -220,6 +220,21 @@ itself, and auto-compaction is handled by keeping state files current after ever
 | `Extra directories` | empty | Directories outside the repository Claude may access without prompts. See [below](#working-directories). |
 | `Auto-sync directories` | `yes` | Directories added to `.claude/settings.local.json` outside this file come back into it at startup. |
 
+### `## Improve`
+
+The improve mode (`-m 5`, [WORKFLOW.md §20](WORKFLOW.md#20-mode-5--improve)). The section is under the
+[trust gate](#trust-gate-configmd-on-this-machine): its commands run on your machine.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Goals` | empty | One per line: `- name \| higher\|lower \| target \| minimal gain \| `command``. The command runs in the project directory; the measurement is the last number on the last line it prints, a non-zero exit is "not measured". |
+| `Measure runs` | `1` | Runs per measurement; the median counts. Use 3 or 5 for timings. |
+| `Reuse measurements` | `yes` | When neither the code nor the goals changed since the last measurement (a rejected cycle leaves the base as it was; a merged one leaves the tree that was just measured), the next cycle starts from those numbers instead of measuring again. `no` = measure before every cycle. |
+| `Diagnostics` | empty | A command that prints where the goals' numbers come from (per category, per fold, the slowest calls). Never measured, never in a prompt: a cycle runs it with `improve details` when it needs it. Its file is protected like a measure, and it is shown at the trust gate. |
+| `Protected paths` | empty | Files, directories or globs, comma-separated, that a cycle must not change although no goal's command names them — evaluation data, a train/validation split, a fixed seed. The guard refuses an edit, and a cycle whose commits changed one (or a file a goal's command names), by whatever tool, is rejected before it is measured. |
+| `Stop after rejected` | `3` | A goal rejected this many times in a row is set aside; when every open goal is, the session stops with `TELESMA BLOCKED` and the next start asks whether to go on. The count of a goal starts again when you say "go on" and when you change the goal (target, minimal gain, direction or command). `none` = no such stop. |
+| `Keep rejected branches` | `10` | The newest N `telesma/improve/…` branches of rejected attempts stay; older ones are deleted. Their entry in `IMPROVE.md` stays, and so does their code: every rejected attempt is also kept under `refs/telesma/improve/<cycle>`, which is not a branch and is never deleted. `all` = never delete. |
+
 ### `## Sandbox`
 
 Claude Code's built-in sandbox under every Bash command (macOS, Linux, WSL2; native Windows runs
@@ -402,7 +417,7 @@ runs one without a session), the permission mode and the allow rules, the judge'
 telemetry's endpoint and key command, extra directories, the integrations. Telesma keeps one
 record per project per machine, outside the repository
 (`~/.config/telesma/trust/<hash of the project path>.json`), with a hash of the field lines of
-`## Tests`, `## Integrations`, `## Working directories`, `## Sandbox`, `## Review`, `## Auto-approval`, `## Telemetry` and
+`## Tests`, `## Integrations`, `## Working directories`, `## Sandbox`, `## Review`, `## Improve`, `## Auto-approval`, `## Telemetry` and
 `## Permissions`. Comments and other sections do not count.
 
 - A section that is new on this machine or changed since you confirmed it is **shown at the start,
@@ -456,7 +471,7 @@ same either way.
 | Flag | Meaning |
 |---|---|
 | `-i`, `--interactive` | Start Claude interactively (an open chat) instead of in pipe mode. |
-| `-m`, `--mode <1\|2\|3\|4>` | Choose the mode and skip the menu: 1 autonomous, 2 bugfix, 3 review, 4 artifacts. |
+| `-m`, `--mode <1\|2\|3\|4\|5>` | Choose the mode and skip the menu: 1 autonomous, 2 bugfix, 3 review, 4 artifacts, 5 improve. |
 | `--adopt` | Existing code, no Telesma yet: preconditions (code, a git commit, a clean tree), the setup wizard, `Adopted: yes`; the next start runs the test baseline, the git digest and the survey session that writes `telesma/spec/AS_BUILT.md` ([WORKFLOW.md §19](WORKFLOW.md#19-adopting-an-existing-project)). |
 | `--repair` | Repair state files from git history and exit, without starting Claude ([STATE_FILES.md](STATE_FILES.md#diagnosis-and---repair)). |
 | `--setup` | Configuration menu on an existing project: the state of every module, pick one to change ([Setup wizard](#setup-wizard)). Exits afterwards. |

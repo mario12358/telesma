@@ -123,7 +123,9 @@ usage limits.
   the exact line range it needs.
 - **48 technology guidelines** — clean-code rules plus one convention file per language,
   framework, database, infrastructure tool and test runner, loaded per task; add your own.
-- **Four modes** — autonomous loop, bugfix chat, context-aware code review, visual-artifact backfill.
+- **Five modes** — autonomous loop, bugfix chat, context-aware code review, visual-artifact backfill,
+  and improve: cycles against goals you can measure, where a change is merged only when the numbers
+  got better and every attempt is written down.
 - **Change channel** — after clarification the spec is frozen; changes arrive as files in
   `telesma/changes/` and become plan edits or rework phases.
 - **Releases** — proposed at the right moments, with manual test scenarios for what automated
@@ -389,6 +391,15 @@ After clarification the launcher asks for a mode, or you pass `-m`:
 | 2    | **bugfix**               | Chat: you report a bug → diagnosis → proposal → your OK → fix → test → commit → `telesma/state/BUGFIXES.md`     | always          |
 | 3    | **review**               | Chat: code review of a chosen scope against your spec, guidelines and decisions → `telesma/state/REVIEWS.md`   | always          |
 | 4    | **artifacts**            | Backfills missing screenshots and flow recordings; idempotent, never edits the plan                            | optional (`-i`) |
+| 5    | **improve**              | Cycles against goals you can measure (`## Improve`): one hypothesis on its own branch, merged only when the numbers got better → `telesma/state/IMPROVE.md` | optional (`-i`); the goals are set in a chat |
+
+**Improve mode in short.** A goal is a number a command prints — coverage, a response time, a
+warning count, a model's recall. The first start of `-m 5` is a conversation that measures what
+the project can measure and sets the goals with you. After that every cycle is one hypothesis: the
+script measures before, the change is built like any other task, the full suite runs, the script
+measures again and decides. The model never grades its own change, a rejected attempt leaves the
+project as it was, and every attempt — merged or not — stays in the record with its numbers, so a
+later session (or a newer model) knows what was tried. → [docs/WORKFLOW.md](docs/WORKFLOW.md#20-mode-5--improve)
 
 Other launcher commands:
 

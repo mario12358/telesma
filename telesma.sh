@@ -89,7 +89,7 @@ MODE=""
 # migration to the version gate below) AND for every change to the instructions or guidelines
 # whose effect should be measurable: telemetry stamps events with this number and only by it
 # tells "before the change" from "after".
-TELESMA_FORMAT=24
+TELESMA_FORMAT=25
 
 # The task loop's mechanical steps (tools/telesma-task.py: next / done / commit). It runs from this
 # clone and is never copied into the project, so the agent cannot rewrite it without a question.
@@ -216,16 +216,19 @@ Options:
                           then exits. --csv prints every row for a spreadsheet.
       --telemetry-forget  Delete everything this machine sent to the shared Telesma hub and
                           withdraw the opt-in on this machine (all projects). Then exits.
-  -m, --mode <1|2|3|4>    Choose the working mode (skips the console menu):
+  -m, --mode <1|2|3|4|5>  Choose the working mode (skips the console menu):
                             1 = work through the tasks in PLAN.md (autonomous loop)
                             2 = bugfix mode (chat — hand over a bug to fix)
                             3 = code review mode (local, context-aware)
                             4 = regenerate visual artifacts (screenshots + video)
+                            5 = improve: cycles against the measured goals of ## Improve
+                                (a change is merged only when the numbers got better)
   -h, --help              Show this help
 
 Without -m: the script asks interactively after loading the context.
 Modes 2 and 3 always start interactively (they force -i).
 Mode 4 is autonomous — it scans PLAN.md + telesma/spec/APP_FLOW.md and generates missing artifacts.
+Mode 5 is autonomous once ## Improve has goals; without goals it starts as a chat that sets them.
 EOF
             exit 0
             ;;
@@ -265,8 +268,8 @@ if [[ "${USAGE_REPORT:-false}" == "true" ]]; then
 fi
 
 # Validate the -m flag
-if [[ -n "$MODE" ]] && [[ "$MODE" != "1" ]] && [[ "$MODE" != "2" ]] && [[ "$MODE" != "3" ]] && [[ "$MODE" != "4" ]]; then
-    echo "Error: --mode must be 1, 2, 3 or 4 (got: $MODE)"
+if [[ -n "$MODE" ]] && [[ "$MODE" != "1" ]] && [[ "$MODE" != "2" ]] && [[ "$MODE" != "3" ]] && [[ "$MODE" != "4" ]] && [[ "$MODE" != "5" ]]; then
+    echo "Error: --mode must be 1, 2, 3, 4 or 5 (got: $MODE)"
     exit 1
 fi
 
@@ -746,6 +749,9 @@ if [[ -f "$VERSION_FILE" ]]; then
                                        #     config.md through the merge), e2e the session cannot run waits for
                                        #     the person, ## Tests set at clarification, inherited findings at
                                        #     adoption (instructions + task tool; nothing else changes)
+            24) PROJECT_FORMAT=25 ;;   # 25: the improve mode (mode 5, section 16): ## Improve reaches config.md
+                                       #     through the merge with no goal; telesma/state/IMPROVE.md appears
+                                       #     with the first cycle — no file of the project changes here
             *) break ;;
         esac
         write_version "$PROJECT_FORMAT"
@@ -1225,7 +1231,7 @@ trust_gate
 
 # Modular instructions — assembled per mode (clarification/1/2/3/4), so that the prompt does
 # not carry sections of modes Claude is not working in
-for _instr in CLARIFY.md CORE.md INTERACTIVE.md MODE_BUGFIX.md MODE_REVIEW.md MODE_ARTIFACTS.md INTERVIEW.md BEGINNER.md SURVEY.md; do
+for _instr in CLARIFY.md CORE.md INTERACTIVE.md MODE_BUGFIX.md MODE_REVIEW.md MODE_ARTIFACTS.md MODE_IMPROVE.md INTERVIEW.md BEGINNER.md SURVEY.md; do
     if [[ ! -f "$INSTR_DIR/$_instr" ]]; then
         echo -e "${RED}Error: missing $INSTR_DIR/$_instr${NC}"
         exit 1
@@ -3385,6 +3391,7 @@ select_mode() {
     echo -e "  ${CYAN}2)${NC} $(msg mode.2 'Bugfix mode (chat — hand over a bug to fix)')"
     echo -e "  ${CYAN}3)${NC} $(msg mode.3 'Code review mode (local, context-aware — spec + guidelines as criteria)')"
     echo -e "  ${CYAN}4)${NC} $(msg mode.4 'Regenerate visual artifacts (screenshots + video — backfill without touching PLAN.md)')"
+    echo -e "  ${CYAN}5)${NC} $(msg mode.5 'Improve (cycles against measured goals — a change stays only when the numbers got better)')"
     echo ""
 
     local answer
@@ -3395,12 +3402,13 @@ select_mode() {
         "2")    MODE=2 ;;
         "3")    MODE=3 ;;
         "4")    MODE=4 ;;
+        "5")    MODE=5 ;;
         "q"|"quit"|"exit")
             echo -e "${YELLOW}$(msg mode.cancel 'Cancelled.')${NC}"
             exit 0
             ;;
         *)
-            echo -e "${RED}$(msg mode.bad 'Invalid choice: %s (expected 1, 2, 3, 4 or q)' "$answer")${NC}"
+            echo -e "${RED}$(msg mode.bad 'Invalid choice: %s (expected 1, 2, 3, 4, 5 or q)' "$answer")${NC}"
             exit 1
             ;;
     esac
@@ -4803,12 +4811,89 @@ if [[ "$MODE" == "2" ]] || [[ "$MODE" == "3" ]]; then
     INTERACTIVE=true
 fi
 
+# Mode 5 (improve, section 16): cycles against the goals of ## Improve. Goals are numbers a command
+# prints, and they are the person's: without one the session is a chat that sets them (16.1), and
+# the loop starts at the next start — after the trust gate has shown the commands. A cycle the last
+# session left open is the person's to continue or to give up. The task tool is told the mode, so
+# `next` on a finished plan leads to `improve next` instead of TELESMA COMPLETE.
+IMPROVE_SETUP=false
+IMPROVE_REVIEW=false
+if [[ "$MODE" == "5" ]]; then
+    if [[ "$INTEG_REPO" != "none" && -n "$INTEG_REPO" ]]; then
+        echo -e "${RED}$(msg improve.github 'The improve mode does not work with a repository integration yet (## Integrations → Repository: %s): a cycle is a local branch that Telesma merges itself, not a pull request.' "$INTEG_REPO")${NC}"
+        echo "$(msg dirty.stop 'Stopped. Nothing was started.')"
+        exit 1
+    fi
+    _goals=$(python3 - "$SCRIPT_DIR/tools" "$PROJECT_DIR" <<'PYGOALS' 2>/dev/null || echo "0"
+import sys
+sys.path.insert(0, sys.argv[1])
+import telesma_state as ts, telesma_improve as ti
+found, errors = ti.goals(ts.load_config(sys.argv[2]))
+for e in errors:
+    print("E:" + e)
+for g in found:
+    print("G:" + g.describe() + " — " + g.command)
+print(len(found))
+PYGOALS
+)
+    while IFS= read -r _line; do
+        [[ "$_line" == E:* ]] && printf '%b%s%b\n' "$YELLOW" "  ⚠ ## Improve → Goals: $(plain "${_line#E:}")" "$NC"
+    done <<< "$_goals"
+    _goal_count=$(printf '%s\n' "$_goals" | tail -n 1)
+    if [[ "$_goal_count" == "0" ]]; then
+        IMPROVE_SETUP=true
+        INTERACTIVE=true
+        echo -e "${CYAN}$(msg improve.setup 'No goal in ## Improve yet: this session is a conversation that sets the goals with you. The cycles start with the next start.')${NC}"
+    else
+        echo -e "${CYAN}$(msg improve.goals 'Improve: %s goal(s) in ## Improve. Every attempt is written to telesma/state/IMPROVE.md.' "$_goal_count")${NC}"
+        while IFS= read -r _line; do
+            [[ "$_line" == G:* ]] && echo "  • $(plain "${_line#G:}")"
+        done <<< "$_goals"
+        _open=$(python3 - "$PROJECT_DIR" <<'PYCYCLE' 2>/dev/null || true
+import json, os, subprocess, sys
+root = sys.argv[1]
+d = subprocess.run(["git", "-C", root, "rev-parse", "--git-path", "telesma-task"], capture_output=True, text=True).stdout.strip()
+d = d if os.path.isabs(d) else os.path.join(root, d)
+try:
+    c = (json.load(open(os.path.join(d, "session.json"), encoding="utf-8")).get("improve") or {}).get("cycle") or {}
+except Exception:
+    c = {}
+if c.get("branch"):
+    print(f"{c.get('n')} ({c.get('goal')}) — {c.get('branch')}")
+PYCYCLE
+)
+        if [[ -n "$_open" ]] && { : < /dev/tty; } 2> /dev/null; then
+            echo -e "${YELLOW}$(msg improve.open 'The last session left improve cycle %s open.' "$(plain "$_open")")${NC}"
+            read -r -p "$(msg improve.open.ask 'Continue it [c], or give it up as rejected [g]?') [c]: " answer < /dev/tty || answer=""
+            case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
+                g*) python3 "$SCRIPT_DIR/tools/telesma-task.py" improve abandon -m "given up by the person at the start of a session" --project "$PROJECT_DIR" || true
+                    _open="" ;;
+            esac
+        fi
+        # The goals are the person's at every start, not only at the first: a conversation that
+        # shows what they are and how the attempts went, and changes them (16.1). Not while a
+        # cycle is open — its verdict is against the goals it started with.
+        if [[ -z "$_open" ]] && { : < /dev/tty; } 2> /dev/null; then
+            read -r -p "$(msg improve.goals.ask 'Start the cycles [s], or review and change the goals in a conversation [g]?') [s]: " answer < /dev/tty || answer=""
+            case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
+                g*) IMPROVE_SETUP=true; IMPROVE_REVIEW=true; INTERACTIVE=true ;;
+            esac
+        fi
+    fi
+fi
+if command -v python3 &> /dev/null; then
+    # The goals conversation is not the loop: there the measure scripts are the person's to change.
+    if [[ "$MODE" == "5" && "$IMPROVE_REVIEW" != true ]]; then _smode=improve; else _smode=plan; fi
+    python3 "$SCRIPT_DIR/tools/telesma-task.py" session-mode "$_smode" --project "$PROJECT_DIR" > /dev/null 2>&1 || true
+fi
+
 # Assemble the instructions from modules per mode — Claude does not see sections of modes it is not working in
 INSTRUCTIONS=$(cat "$INSTR_DIR/CORE.md")
 case "$MODE" in
     "2") INSTRUCTIONS+=$'\n\n'$(cat "$INSTR_DIR/MODE_BUGFIX.md") ;;
     "3") INSTRUCTIONS+=$'\n\n'$(cat "$INSTR_DIR/MODE_REVIEW.md") ;;
     "4") INSTRUCTIONS+=$'\n\n'$(cat "$INSTR_DIR/MODE_ARTIFACTS.md") ;;
+    "5") INSTRUCTIONS+=$'\n\n'$(cat "$INSTR_DIR/MODE_IMPROVE.md") ;;
 esac
 # Integrations: section 17 (repository) and 18 (tracker) only when the config enables them — a project
 # without integrations does not pay tokens for them and its behaviour does not change. A value without a directory = stop.
@@ -4975,7 +5060,7 @@ PYCFG
     if [[ "$CONFIG_ERRORS" -gt 0 ]]; then
         echo -e "${RED}config.md validator: ${CONFIG_ERRORS} errors (list above).${NC}"
         echo -e "Without test commands Telesma guesses its own — a \"green suite\" stops meaning anything; without the integration tools the loop stops at the first PR."
-        if [[ "$MODE" == "1" || -z "$MODE" ]]; then
+        if [[ "$MODE" == "1" || "$MODE" == "5" || -z "$MODE" ]]; then
             _ans=""
             read -r -p "Continue despite the errors? [y/N]: " _ans < /dev/tty || true
             if [[ ! "$_ans" =~ ^[yY] ]]; then
@@ -5301,6 +5386,29 @@ Start working in **visual artifact regeneration mode** (section 14 of the instru
 
 Validation at the start: if 'Screenshots: no' AND 'Recordings: no' in the config → the message 'TELESMA ARTIFACTS: nothing to do (both flags are no). Set Screenshots: yes or Recordings: yes in telesma/config.md.' and end of session."
         ;;
+    "5")
+        if [[ "$IMPROVE_REVIEW" == true ]]; then
+            MODE_SUFFIX="MODE: improve (setting the goals)
+
+Above you have the full project context. \`## Improve\` in telesma/config.md already has goals, and the person asked for a conversation about them: this session does ONE thing — it shows where the goals stand and changes them with the person (section 16.1, \"Goals that already exist\").
+- do NOT run the loop of section 1, do NOT start an improve cycle, do NOT change the program's code
+- do NOT process telesma/changes/ (section 0.3 skipped)
+
+Start with \`<TASK_TOOL> improve status\` and telesma/state/IMPROVE.md, show the person the goals with their values now and how the attempts went, and ask what they want to change. End by telling them to close this conversation and start Telesma in mode 5 again: a changed command is shown once for confirmation, then the cycles run."
+        elif [[ "$IMPROVE_SETUP" == true ]]; then
+            MODE_SUFFIX="MODE: improve (setting the goals)
+
+Above you have the full project context. \`## Improve\` in telesma/config.md has no goal yet, so this session does ONE thing: it sets the goals with the person (section 16.1 of the instructions).
+- do NOT run the loop of section 1, do NOT start an improve cycle, do NOT change code
+- do NOT process telesma/changes/ (section 0.3 skipped)
+
+Greet the user briefly (\"Improve mode: no goals yet. I will measure what can be measured in this project and propose goals — you choose them and set the targets.\") and follow section 16.1. End by telling them to close this conversation and start Telesma in mode 5 again: the start shows the goals' commands once for confirmation, then the cycles run."
+        else
+            MODE_SUFFIX="MODE: improve
+
+Start working in **improve mode** (section 16 of the instructions). Perform the startup procedure (section 0). If there are pending changes or open tasks above — finish them first, as in mode 1 (\`changes\` / \`next\` → \`done\`). Then the cycle of section 16.2: \`improve next\` (the script measures the goals and gives you one) → one hypothesis → \`improve begin\` → the change request, its tasks through \`next\` / \`done\` → \`improve finish\` (the script decides by the numbers) → \`improve next\` …, until it reports TELESMA COMPLETE or TELESMA BLOCKED."
+        fi
+        ;;
     *)
         MODE_SUFFIX="MODE: autonomous
 
@@ -5547,6 +5655,7 @@ case "$MODE" in
     "2") MODE_LABEL="bugfix (chat)" ;;
     "3") MODE_LABEL="code review (chat, local+context-aware)" ;;
     "4") MODE_LABEL="artifacts (regenerating screenshots + video)" ;;
+    "5") if [[ "$IMPROVE_SETUP" == true ]]; then MODE_LABEL="improve (chat — setting the goals)"; else MODE_LABEL="improve (cycles against ## Improve)"; fi ;;
     *)   MODE_LABEL="autonomous (PLAN.md)" ;;
 esac
 

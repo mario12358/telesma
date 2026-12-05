@@ -12,7 +12,11 @@ history; the agent writes code. This hook refuses what would route around that:
 - Edit / Write / MultiEdit on the `Task history`, `Test status` or `Change history` sections of
   telesma/state/REPORT.md;
 - Edit / Write / MultiEdit in the task tool's own data, `.git/telesma-task/` (the reservation and
-  the counters) and `.git/telesma-usage/` (the usage record, change plan K13).
+  the counters) and `.git/telesma-usage/` (the usage record, change plan K13);
+- Edit / Write / MultiEdit of the improve mode's memory (telesma/state/IMPROVE.md, IMPROVE.jsonl,
+  IMPROVE_ARCHIVE.md — written by `improve finish` only) and, while the session is in the improve
+  mode or a cycle is open, of a project file a goal's command names: what measures is not changed
+  by what is measured.
 
 Session budget (change plan K2): when the task tool has marked the session as out of its budget,
 everything but reads and writing telesma/state/BLOCKED.md is refused, whatever the integration.
@@ -42,6 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TELESMA = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import telesma_state as ts  # noqa: E402
+import telesma_improve as ti  # noqa: E402
 
 FORMAT = 21
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
@@ -319,6 +324,18 @@ def check_edit(root, tool, tool_input, checks):
             deny("this is the task tool's own data (the reservation, the counters, the usage record) — it is "
                  f"written by `{task_tool()}` only; nothing in it is yours to change.")
     rel = os.path.relpath(full, os.path.realpath(root)).replace(os.sep, "/")
+    if rel in ti.STATE_FILES:
+        deny(f"{rel} is the improve mode's record of attempts — written by `{task_tool()} improve finish` only. "
+             "Your conclusion goes into its `-m`.")
+    data = load_session(session_file(root))
+    if data.get("mode") == "improve" or (data.get("improve") or {}).get("cycle"):
+        cfg = ts.load_config(root)
+        if rel in ti.measure_files(root, ti.goals(cfg)[0], cfg):
+            deny(f"{rel} is named by a goal's command in `## Improve` — what measures is not changed while it "
+                 "measures. If the measure itself is wrong, that is the person's: report TELESMA BLOCKED.")
+        if ti.is_protected(rel, ti.protected_patterns(cfg)):
+            deny(f"{rel} is under `## Improve → Protected paths` — the person keeps it out of the cycles (what the "
+                 "goals are judged on). If it has to change, that is the person's: report TELESMA BLOCKED.")
     if rel not in (ts.PLAN, ts.REPORT):
         return
     before = ts.read_text(full)

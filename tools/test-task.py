@@ -1036,7 +1036,22 @@ ok("tests: python3 -m unittest discover -s tests -q && true" in out,
    "a test command written in backticks runs unquoted (bash would read a backtick as a substitution)")
 shutil.rmtree(marks, ignore_errors=True)
 
-for x in (d, d2, d3, d4, d5, d6, d7, d8, d9, e, e2, e3, c, k, k2, k3, k4, r, mf, ln):
+print("done — a tool that cannot start is told from a finding")
+ns = project(**{"Linter/formatter": "no-such-linter-here check", "Lint before commit": "yes"})
+task(ns, "next")
+(ns / "greet.py").write_text("x = 1\n", encoding="utf-8")
+before = (ns / "telesma" / "state" / "PLAN.md").read_text(encoding="utf-8")
+rc, out = task(ns, "done")
+ok(rc == 1 and "lint failed (exit 127" in out and "a tool that could not start" in out and "in THIS task" in out
+   and (ns / "telesma" / "state" / "PLAN.md").read_text(encoding="utf-8") == before,
+   "a linter that is not installed: the refusal says to set it up in this task")
+nf = project(**{"Linter/formatter": "`sh -c 'echo greet.py:1: E501 line too long; exit 1'`", "Lint before commit": "yes"})
+task(nf, "next")
+(nf / "greet.py").write_text("x = 1\n", encoding="utf-8")
+rc, out = task(nf, "done")
+ok(rc == 1 and "E501" in out and "could not start" not in out, "an ordinary finding carries no such hint")
+
+for x in (d, d2, d3, d4, d5, d6, d7, d8, d9, e, e2, e3, c, k, k2, k3, k4, r, mf, ln, ns, nf):
     shutil.rmtree(x, ignore_errors=True)
 shutil.rmtree(XDG, ignore_errors=True)
 print()

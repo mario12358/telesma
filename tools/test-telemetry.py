@@ -57,7 +57,9 @@ CANARIES = ("CANARY_SPEC", "CANARY_CODE", "CANARY_CHANGES", "CANARY_COMMAND",
             "CANARY_COMMIT", "CANARY_TRANSCRIPT",
             # a change file's name; free text in config values, a plan tag, the status cell,
             # the judge log — none of them is an entry Telesma wrote about its work
-            "CANARY_CHANGENAME", "CANARY_CONFIG", "canary_tag", "CANARY_STATUS", "CANARY_PERM")
+            "CANARY_CHANGENAME", "CANARY_CONFIG", "canary_tag", "CANARY_STATUS", "CANARY_PERM",
+            # the improve record: a goal's name and command, a path in the verdict's reason, a model field
+            "CANARY_GOAL", "CANARY_GOALCMD", "CANARY_PATH", "CANARY_MODEL")
 SECRET = "sk-abcdefghijklmnopqrstuvwxyz123456"
 # Secret-shaped strings inside entry text (which does go out with scope `full`): each must be
 # cut by the scrub, wherever the entry lives.
@@ -149,6 +151,18 @@ FILES = {
     "telesma/state/PROJECT_CONTEXT.md": "## Known problems and solutions\n\n| Problem | Solution |\n"
                                 "|---|---|\n| 📌 session expires after commit | read before committing |\n"
                                 "| `pytest` loses a fixture in `conftest.py` | scope=session |\n",
+    "telesma/state/IMPROVE.jsonl":
+        json.dumps({"event": "goals", "date": "2026-02-03", "changes": ["`CANARY_GOAL p95` added"],
+                    "goals": {"CANARY_GOAL p95": {"command": "cat CANARY_GOALCMD"}}}) + "\n"
+        + json.dumps({"cycle": 1, "date": "2026-02-03", "goal": "CANARY_GOAL p95", "verdict": "accepted", "reason": "gain",
+                      "goal_def": {"direction": "lower", "target": 100, "gain": 5, "command": "cat CANARY_GOALCMD"},
+                      "before": {"CANARY_GOAL p95": 140, "other": 1}, "after": {"CANARY_GOAL p95": 127.5, "other": 1},
+                      "hypothesis": "cache the lookup", "conclusion": "a quarter fewer calls",
+                      "model": "claude-test-1"}) + "\n"
+        + json.dumps({"cycle": 2, "date": "2026-02-04", "goal": "CANARY_GOAL p95", "verdict": "rejected",
+                      "reason": "changed what measures: CANARY_PATH.txt", "before": {"CANARY_GOAL p95": 127.5},
+                      "after": {}, "hypothesis": "h", "conclusion": "c", "model": "CANARY_MODEL with words",
+                      "again": "another model"}) + "\n",
     "telesma/state/PERMISSIONS.jsonl": json.dumps({"tool": "Bash", "input": "echo CANARY_COMMAND",
                                            "mode": "command", "layer": 3, "decision": "allow",
                                            "ts": "2026-02-02T10:00:00"}) + "\n"
@@ -574,6 +588,14 @@ def main():
         for k in CANARIES:
             check(k not in everything, f"{k} did not leak")
         check(SECRET not in everything and "[removed]" in everything, "secret from the log cut out")
+        cyc = {e["metrics"]["cycle"]: e["metrics"] for e in ev if e["type"] == "improve"}
+        check(set(cyc) == {1, 2} and cyc[1]["verdict"] == "accepted" and cyc[1]["outcome"] == "gain"
+              and cyc[1]["gain_steps"] == 2.5 and cyc[1]["goals"] == 2 and cyc[1]["model"] == "claude-test-1"
+              and cyc[1]["goal"] == cyc[2]["goal"] and len(cyc[1]["goal"]) == 12,
+              "improve cycles: verdict, outcome, the gain in units of the minimal gain, the goal as a hash")
+        check(cyc.get(2, {}).get("outcome") == "changed_measure" and cyc[2]["gain_steps"] is None
+              and cyc[2]["model"] == "other" and cyc[2]["again"] is True,
+              "… a rejected one: the reason as a category, a model field that is not a word is not sent")
         check("t@example.com" not in everything, "committer e-mail did not leak")
         for k in SECRET_CANARIES:
             check(k not in everything, f"scrub: {k[:28]} cut out of the entry text")
@@ -588,7 +610,7 @@ def main():
         print("event content")
         check(types == {"problem", "task", "bugfix", "decision", "change", "pitfall",
                         "scenario", "permissions", "state", "session", "test_run", "blocker",
-                        "pr", "review"},
+                        "pr", "review", "improve"},
               f"all types present ({sorted(types)})")
         by = {(e["type"], e["key"]): e for e in ev}
         t72 = by[("task", "7.2")]
@@ -658,7 +680,7 @@ def main():
         check(se["mode"] == "autonomous" and se["model"] == "claude-opus-5"
               and (se["tool_calls"], se["tool_errors"], se["compactions"]) == (2, 1, 1)
               and se["tokens"] == {"input": 15, "output": 250, "cache_read": 3100, "cache_write": 40}
-              and se["turns"] == 2 and se["subagents"] == 1 and se["counters"] == 4
+              and se["turns"] == 2 and se["subagents"] == 1 and se["counters"] == 5
               and se["models"] == {"claude-opus-5": 1, "claude-haiku-5": 1}
               and se["wall_minutes"] == 30
               and se["tools_by_name"] == {"Read": 1, "Bash": 1, "Grep": 1}

@@ -145,7 +145,14 @@ name and the fields of the judge log go out only when they are **one short word*
 sent as `other` (tags: dropped).
 
 Event types: `task`, `test_run`, `problem`, `bugfix`, `review`, `decision`, `change`, `pitfall`,
-`scenario`, `blocker`, `permissions`, `session`, `pr`, `state`.
+`scenario`, `blocker`, `permissions`, `session`, `pr`, `state`, `improve`.
+
+An `improve` event is one cycle of the improve mode: the verdict, its reason as a category (`gain`,
+`reached`, `no_gain`, `worsened`, `changed_measure`, `tests`, `abandoned`), how far the chosen
+number moved in units of its minimal gain, the model, and a salted hash of the goal's name — never
+the name, the command or the measured value. Hypothesis and conclusion are the event's text, cut
+at the sender under `Scope: metrics` like every text. A session's `mode` now also says `improve`,
+`improve-goals` and `survey`.
 
 Three fields Telesma writes into its entries make the data readable as signal:
 

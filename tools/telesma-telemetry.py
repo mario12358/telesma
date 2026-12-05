@@ -90,9 +90,9 @@ TEST_CHANGE = re.compile(r"(chang\w*|modif\w*|delet\w*|remov\w*|rewr\w*) (\w+ ){
                          r"(other\w* |existing )?(test|assert|setup)", re.I)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|e2e|spec)/|\.test\.|\.spec\.|(^|/)test_[^/]*$|_test\.[a-z]+$")
 BUG_SOURCE = re.compile(r"\*\*Bug source\*\*:\s*(?:tasks?\s*)?`?(" + TASK_ID + r")", re.I)
-MODE = re.compile(r"MODE:\s*(autonomous|bugfix|review|artifacts)")
+MODE = re.compile(r"MODE:\s*(autonomous|bugfix|review|artifacts|improve \(setting the goals\)|improve|survey)")
 GAP_MIN = 180
-COUNTERS_VERSION = 4    # bump when session_counters counts something new — invalidates the cache
+COUNTERS_VERSION = 5    # bump when session_counters counts something new — invalidates the cache
 TEST_RUN = re.compile(r"^\*\*[^*\n]*?(\d{4}-\d{2}-\d{2})")
 # "api+shared 276/0, web 185/0, e2e 45/45" — that is how projects on Deno, Vitest and
 # Playwright record runs: suite name, then passed/failed (e2e is sometimes passed/total). The
@@ -674,6 +674,41 @@ def from_pitfalls(state):
                                text=f"{c[0]}\n→ {c[1]}", metrics=dict(pinned="📌" in c[0]))
 
 
+IMPROVE_OUTCOMES = (("gain", "gain"), ("reached the target", "reached"), ("no gain", "no_gain"),
+                    ("worsened", "worsened"), ("changed what measures", "changed_measure"), ("tests", "tests"),
+                    ("abandoned", "abandoned"))
+
+
+def from_improve(state):
+    """One event per cycle of the improve mode (mode 5), from IMPROVE.jsonl: the verdict and how far
+    the chosen number moved, in units of its minimal gain — the value itself and the goal's name are
+    the person's product (only a salted hash of the name leaves, so that the cycles of one goal can
+    be told from another's). Hypothesis and conclusion are the event's text: cut at the sender under
+    the `metrics` scope, like every text."""
+    for l in read_lines(state / "IMPROVE.jsonl"):
+        try:
+            r = json.loads(l)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or not isinstance(r.get("cycle"), int):
+            continue
+        goal, d = str(r.get("goal") or ""), r.get("goal_def") if isinstance(r.get("goal_def"), dict) else {}
+        before = r.get("before") if isinstance(r.get("before"), dict) else {}
+        after = r.get("after") if isinstance(r.get("after"), dict) else {}
+        b, a, steps = before.get(goal), after.get(goal), None
+        if all(isinstance(x, (int, float)) for x in (b, a, d.get("gain"))) and d.get("gain"):
+            steps = round(((a - b) if d.get("direction") == "higher" else (b - a)) / d["gain"], 2)
+        reason = str(r.get("reason") or "")
+        outcome = next((name for start, name in IMPROVE_OUTCOMES if reason.startswith(start)), "other")
+        verdict = r.get("verdict") if r.get("verdict") in ("accepted", "rejected") else None
+        yield dict(type="improve", key=f"cycle:{r['cycle']}", date=str(r.get("date") or "")[:10],
+                   title=f"improve cycle {r['cycle']} {verdict} ({outcome})",
+                   text=clean(str(r.get("hypothesis") or ""), 400) + "\n" + clean(str(r.get("conclusion") or ""), 400),
+                   metrics=dict(cycle=r["cycle"], verdict=verdict, outcome=outcome, goal=salted(goal)[:12],
+                                goals=len(before), gain_steps=steps, again=bool(r.get("again")),
+                                model=token(r["model"], 60) if isinstance(r.get("model"), str) else None))
+
+
 def from_scenarios(project):
     for p in sorted((project / "docs" / "test-scenarios").glob("v*.md")):
         t = read_lines(p)
@@ -986,7 +1021,7 @@ def session_counters(file):
                 # number only.
                 n["startup_prompt_chars"] = len(text)
                 t = MODE.search(text)
-                n["mode"] = t.group(1) if t else None
+                n["mode"] = ("improve-goals" if "(" in t.group(1) else t.group(1)) if t else None
             for b in content if isinstance(content, list) else []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("name"), str):
                     # Tool name, never arguments: shows whether a session reads (Read/Grep),
@@ -1178,6 +1213,7 @@ def collect(project):
                from_entries(state, "DECISIONS.md", "decision"),
                from_change_history(state), from_pitfalls(state), from_test_runs(state),
                from_scenarios(project),
+               from_improve(state),
                from_blockers(project, state), from_permissions(state), from_sessions(project),
                from_state(project, state, cfg, tags), from_prs(project, set(tags)),
                from_git_tasks(project, state, tags))

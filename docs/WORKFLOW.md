@@ -19,6 +19,7 @@ session calls `tools/telesma-task.py` from your Telesma clone (never copied into
 | `suite` | The full suite at the end of a phase, `Test status`, the phase tag and the regression gate. |
 | `changes` / `changes-done` | Processing of `telesma/changes/` (section 8). |
 | `release vX.Y.Z` | The release tag after your answer (section 16). |
+| `improve next` / `begin` / `finish` / `abandon` | Mode 5 (section 20): measures the goals of `## Improve`, opens a cycle's branch, runs the full suite and measures again, merges the branch or leaves it, and writes the attempt to `telesma/state/IMPROVE.md`. |
 
 A hook (`tools/telesma-guard.py`) refuses the agent's own `git commit`, `git push`, other history
 writes, GitHub writes through `gh`, ticking PLAN.md and editing REPORT.md's history sections — each
@@ -47,6 +48,7 @@ answer at the next start.
 - [17. Resuming a session](#17-resuming-a-session)
 - [18. Monitoring progress](#18-monitoring-progress)
 - [19. Adopting an existing project](#19-adopting-an-existing-project)
+- [20. Mode 5 — improve](#20-mode-5--improve)
 
 ## 1. Clarification
 
@@ -780,3 +782,134 @@ already work from the survey alone.
 What stays the same afterwards: `AS_BUILT.md` is part of the spec, frozen after clarification and
 describing the system at `Adopted at`; later changes go through `telesma/changes/`; a test that was
 red at adoption is fixed or removed by a planned task, never by the regression procedure.
+
+## 20. Mode 5 — improve
+
+```bash
+telesma.sh /path/to/project -m 5
+```
+
+For a project whose plan is done and that you want better in ways you can **measure**. The mode runs
+cycles; in each one the model tries one change, and a script — not the model — decides by the
+numbers whether the change stays.
+
+**Goals.** A goal is a number a command prints, the direction that is better, a target and a
+minimal gain, in `## Improve` of `telesma/config.md`:
+
+```markdown
+- **Goals**:
+  - coverage | higher | 85 | 0.5 | `scripts/coverage.sh`
+  - search p95 ms | lower | 120 | 5 | `python3 bench/search.py`
+```
+
+The first start of mode 5 with no goal is a chat: Telesma looks at what the project can already
+measure (coverage, linter and typechecker warnings, the time of the suite, a build's size, a
+benchmark), runs the candidates, and proposes goals with their values now; you choose them and set
+the targets. A wish without a number ("a nicer form") is not a goal — it goes to the BACKLOG. Start
+again afterwards: the start shows the goals' commands once for your confirmation (they run on your
+machine), then the cycles begin. Two or three goals that guard each other work better than one:
+speed bought by deleting tests loses on coverage.
+
+Every later start of mode 5 in a terminal lists the goals and asks: **start the cycles** (Enter) or
+**review and change the goals in a conversation** (`g`). The conversation measures every goal now,
+shows how the attempts went (accepted, rejected, what the rejected ones say), points at what does
+not fit — a target out of reach, a minimal gain inside the measure's noise — and changes what you
+decide: a target, a minimal gain, a goal added or removed, a steadier measure script. It starts no
+cycle; a changed command is shown for confirmation at the next start. The question is not asked
+while a cycle is open (its verdict is against the goals it started with). The goals are plain lines
+in `telesma/config.md`, so an editor works too, and `telesma-task.py improve status` prints the
+values without a session.
+
+**One cycle.**
+
+1. `improve next` — the task tool measures every goal on the committed code and chooses the one
+   furthest from its target. It prints what was already tried for that goal.
+2. The model reads the code the measure exercises and states **one hypothesis**: what it changes
+   and why the number moves. `improve begin` opens the branch `telesma/improve/<n>-<goal>`.
+3. The change is built as any change: a request in `telesma/changes/`, tasks in the plan,
+   `next` / `done` with tests and checks — all on the cycle's branch.
+4. `improve finish` — the full suite, then every goal measured again:
+   - the chosen goal gained at least its minimal gain (or reached a target that was nearer than its minimal gain — measured twice, the worse number decides) and no other goal lost more than its own →
+     the branch is **merged** (a merge commit with the hypothesis and the numbers);
+   - otherwise the branch is **left as it is**. The project's branch never saw the change: its
+     code, its plan, `telesma/changes/processed/` and the report are as before the cycle.
+
+**What was tried is kept.** Every attempt, merged or not, gets an entry in
+`telesma/state/IMPROVE.md`, written by the task tool on the project's branch: goal, hypothesis,
+scope, every goal before → after, the verdict, the model's conclusion, and where the code is (the
+merge commit or the branch). Rejected hypotheses are also kept as one line each at the top of the
+file and never rotate away. The next cycle for the same goal is shown them, and a hypothesis in
+nearly the same words as a rejected one is refused unless it says what is different.
+`IMPROVE.jsonl` holds the numbers, one row per attempt. Rejected branches stay for you to inspect
+or merge by hand — the newest `Keep rejected branches` of them. The code of every rejected
+attempt, the pruned ones too, stays under `refs/telesma/improve/<cycle>` (`git diff
+<base>...refs/telesma/improve/7`; to share them: `git push origin
+'refs/telesma/improve/*:refs/telesma/improve/*'`).
+
+**Expensive measures** (a training run, a long benchmark). A measurement is kept and reused while
+neither the code nor the goals changed (`Reuse measurements: yes`), so a cycle costs one
+measurement — its own result — instead of two; each command has 15 minutes
+(`TELESMA_MEASURE_TIMEOUT`, seconds). Put what the goals are judged on under `Protected paths`
+(evaluation data, the split, the seed): the files a goal's command names are protected already,
+the data they read is not. A cycle that changed any of them is rejected before it is measured.
+Keep a test set no goal measures and look at it yourself from time to time: many cycles against
+one validation number fit that number.
+
+**A trained model** (a classifier, a ranker). One evaluation set with few independent groups
+(templates of generated data, users, documents) gives a number that moves by points with the draw:
+in the first live test four accepted cycles took false alarms from 7.7% to 1.5% on the evaluation
+set while the untouched test set stayed at 1.2% → 1.1%. The goals conversation therefore proposes a
+measure averaged over several splits by group, and a set kept aside that only you evaluate on. In
+the cycles a variant tried against a goal's data — also before the cycle opens — is named with its
+number in the cycle's conclusion, and values are not swept against that data: a search belongs in
+the program, on a validation part of the training data.
+
+**What a cycle is told, and what it fetches.** The record is never in the prompt. `improve next`
+prints one line per thing for the chosen goal: your notes, every rejected hypothesis, the last
+attempts, and what the changes accepted for other goals did to this number; the rest the model
+fetches when its hypothesis needs it (`improve history --goal …`, one entry of IMPROVE.md, a
+rejected attempt's code, `improve details`). What you decide in the goals conversation reaches the
+cycles as **notes** — `improve note --goal <name> -m "…"`: what the goal is for, where to begin,
+what not to try; `improve status` lists them, `improve note --drop <n>` withdraws one. A goal that
+is measured differently gets a new name and `--follows <old name>`, so its cycles start with what
+was learned under the old one while the numbers stay apart. `## Improve → Diagnostics` names an
+optional command that prints where a number comes from (per category, per fold); it runs only
+when a cycle asks, with `improve details`.
+
+**The history.** `telesma-task.py improve history --project <dir>` prints the record as a timeline:
+every change of the goals (who edited `## Improve` does not matter — the script writes the
+difference down at the next cycle) and every attempt with the goal as it was defined then, the
+verdict, the numbers, the model and the Telesma version that made it, and where its code is.
+Filters: `--goal`, `--since` / `--until YYYY-MM-DD`, `--verdict accepted|rejected`, `--model`. An
+improve change is told from your own by its request (`telesma/changes/processed/improve-<n>-<goal>.md`)
+and its merge commit (`Telesma: improve <n> — …`). `improve history --retry` lists the rejected
+attempts made by another model than the one working now: with a newer model a session is told
+about them and may take one again, saying what it does differently; the goals conversation shows
+the same list for you to choose from.
+
+**When it stops.** `TELESMA COMPLETE` when every goal is at its target. A goal rejected
+`Stop after rejected` times in a row is set aside; when every open goal is, the session stops with
+`TELESMA BLOCKED` and the next start asks whether to go on (the count starts again). A goal you change — its target, its
+minimal gain, its command, however little — is a new goal: its count starts again too, while the
+list of what was tried stays. The session
+budget of `## Telesma loop` applies as in mode 1. A session that ends in the middle of a cycle
+leaves it open: the next start of mode 5 asks whether to continue it or to give it up as rejected.
+
+**What the mode never does.** It does not edit the files a goal's command names, weaken a test or a
+check, or special-case the measure — the guard and the quality checks refuse part of this, the
+instructions the rest. It does not judge its own change. It does not release: an accepted cycle
+is a merge on your branch, and a version is still proposed to you.
+
+**Measures that can be trusted.** A timing varies from run to run, so the tool is strict about
+it: a goal whose runs on the same code differ by more than its minimal gain gets no cycle (set
+`Measure runs` to 3 or 5 for the tool to see the spread; let the script time only the work and
+print the best of several repeats), and a goal that looks reached by less than its minimal gain is
+measured a second time and takes the worse number — one lucky run does not end the mode. A measure
+must not write into the project: a tracked file it rewrites is put back, a new file git does not
+ignore stops the next cycle with what to add to `.gitignore`.
+
+**Limits.** Timings depend on the machine: before and after are measured on the same machine in
+the same cycle, so the verdict holds, but numbers in the log from different machines are not
+comparable. Files git ignores (installed dependencies, build caches) are not rolled back with a
+rejected branch. The mode does not work with `Repository: github` yet — a cycle is a local branch
+the tool merges, not a pull request.

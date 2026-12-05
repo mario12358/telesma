@@ -4,6 +4,66 @@ All notable changes to Telesma are documented here. Release versions follow
 [Semantic Versioning](https://semver.org). The internal state-format version (`TELESMA_FORMAT`,
 stored per project in `telesma/state/.telesma-version`) is independent and listed per release.
 
+## 1.8.0 — 2026-12-05
+
+State format: 25. The step changes no file of your project: `## Improve` reaches `telesma/config.md`
+through the config merge, with no goal in it.
+
+- **Improve mode (`-m 5`, the fifth entry of the mode menu).** Once the plan is done, Telesma
+  improves the project in cycles against goals you set in `## Improve` — each a number a command
+  prints, a direction, a target and a minimal gain (`coverage | higher | 85 | 0.5 | `…``). One cycle
+  is one hypothesis on its own branch `telesma/improve/<n>-<goal>`: the task tool measures every
+  goal, the model proposes one change and builds it through the usual channel (`telesma/changes/` →
+  plan → `next` / `done`), the tool runs the full suite and measures again. The branch is merged
+  only when the chosen goal gained at least its minimal gain — or reached a target that was nearer
+  than that, measured twice — and no other goal lost more than its own; otherwise the branch stays and the project's branch never sees the change — not its code,
+  its plan tasks, its processed request or its history rows. Every attempt, merged or not, is
+  written by the tool to `telesma/state/IMPROVE.md` (and its numbers to `IMPROVE.jsonl`): the
+  next cycle is shown every rejected hypothesis for its goal, and the same idea in other words is
+  refused. A goal rejected `Stop after rejected` times in a row is set aside; when every open goal
+  is, the session stops and the next start asks you whether to go on. The newest
+  `Keep rejected branches` rejected branches stay for you to look at, and the code of every
+  rejected attempt is kept for good under `refs/telesma/improve/<cycle>`. The record is made to be
+  read later: an attempt carries the goal as it was defined then, the model and the Telesma version
+  that made it and the commit it started from; a change of the goals is written down by the tool
+  at the next cycle; `telesma-task.py improve history` prints the timeline (`--goal`, `--since`,
+  `--until`, `--verdict`, `--model`), and `--retry` lists the rejected attempts another model made —
+  a newer model is told about them and may take one again. A goal you change counts its rejections
+  from zero again. For measures that cost minutes (training a model, a long benchmark): the last
+  measurement is reused while neither the code nor the goals changed (`Reuse measurements`), and
+  `Protected paths` names what a cycle must not change although no goal's command names it
+  (evaluation data, a split, a seed) — a cycle that changed a protected file or a measure's own
+  file, by whatever tool, is rejected before it is measured.
+  The first start of mode 5 without goals is a chat that measures what the project can measure and
+  sets the goals with you; every later start in a terminal lists the goals and offers the same
+  conversation to review and change them (the values now, how the attempts went, what does not
+  fit) instead of the cycles; `## Improve` is confirmed per machine like `## Tests`, because its
+  commands run there. The guard refuses an edit of the record and of the files a goal's command
+  names. A goal whose runs on the same code differ by more than its minimal gain gets no cycle, a
+  goal reached by less than its minimal gain is measured twice, and a tracked file a measure
+  rewrites is put back. A cycle is told little and fetches the rest: `improve next` prints one line
+  per note, rejected hypothesis, recent attempt and change accepted for another goal, and section
+  16.5 says where the whole is. `improve note` keeps what you decided in the goals conversation
+  (what a goal is for, where to begin) in the record for the cycles, `--follows` ties a goal that
+  is measured differently to its old name, and `## Improve → Diagnostics` names a command that
+  prints where a number comes from, run with `improve details` only when a cycle asks. For a trained model the goals conversation proposes a measure averaged
+  over several splits by group and a set kept aside for you, and a variant tried against a goal's
+  data is named in the cycle's conclusion instead of being swept unseen. Not available with the GitHub integration yet (a cycle is a local branch, not a pull
+  request), and goals without a number are out of scope — they belong in `BACKLOG.md`.
+
+- **Telemetry (opt-in, as before) sees the improve mode.** One `improve` event per cycle: verdict,
+  the reason as a category, the gain in units of the goal's minimal gain, the model, a hash of the
+  goal's name — no name, command or measured value. Sessions of mode 5 and of the survey are no
+  longer reported as "no mode".
+- **A tool that cannot start is said to be that.** When the linter or the test command of
+  `## Tests` fails because the project is not set up for it yet (no manifest, the tool missing),
+  `done` says so and tells the model to set it up in the same task instead of reordering the plan;
+  the plan's first task now includes making those commands runnable.
+
+- **A file taken out of git and added to `.gitignore` can be committed.** After `git rm --cached`
+  plus a `.gitignore` line, `done` and `commit --kind` failed on `git add` ("paths are ignored");
+  the staged removal is now committed as it is.
+
 ## 1.7.0 — 2026-12-02
 
 State format: 24 (unchanged). Nothing in your project changes; a clone updates as before.

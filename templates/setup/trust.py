@@ -43,8 +43,8 @@ import tempfile
 # The fields of `## Tests` that name a command, plus the switch that runs the linter at commit.
 TEST_FIELDS = ('Test command', 'Full suite command', 'Smoke suite', 'Linter/formatter', 'Typecheck command',
                'Lint before commit')
-SECTIONS = ['Tests', 'Integrations', 'Working directories', 'Sandbox', 'Review', 'Auto-approval', 'Telemetry',
-            'Permissions']
+SECTIONS = ['Tests', 'Integrations', 'Working directories', 'Sandbox', 'Review', 'Improve', 'Auto-approval',
+            'Telemetry', 'Permissions']
 KNOWN_MODES = ('default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions')
 FIELD_RE = re.compile(r'^- \*\*(.+?)\*\*:[ \t]*(.*?)[ \t]*$')
 ITEM_RE = re.compile(r'^\s+-\s+(.+?)\s*$')
@@ -265,6 +265,13 @@ def show(project, template, names):
                         or (label == 'Tracker MCP' and not unset(tracker)))
                 if live and not unset(values.get(label, '')):
                     add(name, label, values[label])
+        elif name == 'Improve':
+            # each goal's command runs on this machine at every cycle of the improve mode
+            for item in lists.get('Goals', []):
+                if not unset(item):
+                    add(name, 'Goals', item.replace('`', ''))
+            if not unset(values.get('Diagnostics', '')):
+                add(name, 'Diagnostics', values['Diagnostics'].replace('`', ''))
         elif name == 'Sandbox':
             add(name, 'Enabled', values.get('Enabled', '') or 'no')
             for label in ('Allowed hosts', 'Writable paths', 'Excluded commands'):

@@ -340,6 +340,57 @@
   <!-- Id = digit or digit+letter (case-sensitive, matched against the PLAN.md header) -->
   <!-- Telesma skips tasks from phases not on the list -->
 
+## Improve
+
+<!-- The improve mode (mode 5): once the plan is done, Telesma improves the project in cycles      -->
+<!-- against the goals below. A goal is a NUMBER a command prints. One cycle = one hypothesis on   -->
+<!-- its own branch `telesma/improve/<n>-<goal>`: every goal is measured before, the change is     -->
+<!-- built through the usual channel (telesma/changes/ → plan → tasks), the full suite runs and   -->
+<!-- the goals are measured again. The branch is merged only when the chosen goal gained at least -->
+<!-- its minimal gain and no other goal lost more than its own; otherwise the branch stays and    -->
+<!-- the project is as it was. Every attempt, merged or not, is written to                         -->
+<!-- telesma/state/IMPROVE.md — the next cycle reads it and takes another way.                     -->
+<!-- The commands run on your machine: the section is confirmed at the next start, like ## Tests.  -->
+
+- **Goals**:
+  <!-- One per line:  - name | higher|lower | target | minimal gain | `command`                   -->
+  <!--   name          how the goal is called in the log and in branch names                      -->
+  <!--   higher|lower  which way is better                                                        -->
+  <!--   target        the cycles for this goal stop when the number reaches it                   -->
+  <!--   minimal gain  a smaller change of the number is noise, not an improvement                -->
+  <!--   command       run in the project directory; the measurement is the LAST number on the    -->
+  <!--                 last line it prints; a non-zero exit = not measured                        -->
+  <!-- Examples:                                                                                  -->
+  <!--   - coverage | higher | 85 | 0.5 | `scripts/coverage.sh`                                   -->
+  <!--   - search p95 ms | lower | 120 | 5 | `python3 bench/search.py`                            -->
+  <!--   - lint warnings | lower | 0 | 1 | `npx eslint . -f json | python3 scripts/count.py`      -->
+  <!-- A goal without a number (a "nicer form") does not belong here — put it in BACKLOG.md.      -->
+  <!-- The goals guard each other: speed gained by deleting tests loses on coverage.              -->
+- **Measure runs**: 1
+  <!-- How many times each command runs per measurement; the median counts. 3 or 5 for timings.   -->
+- **Reuse measurements**: yes
+  <!-- yes = when neither the code nor the goals changed since the last measurement, the next     -->
+  <!-- cycle starts from those numbers instead of measuring again (a measure that trains a model  -->
+  <!-- or runs a long benchmark is paid once per state). no = measure before every cycle.         -->
+- **Diagnostics**:
+  <!-- Optional: a command that prints where the goals' numbers come from — results per category  -->
+  <!-- or per fold, the slowest calls, the uncovered files. Never measured and never in a prompt: -->
+  <!-- a cycle asks for it with `improve details` when it needs to see what to work on. It runs   -->
+  <!-- on your machine and its file is protected like a measure. Example: `python3 scripts/report.py` -->
+- **Protected paths**:
+  <!-- Files, directories or globs, comma-separated, that a cycle must not change although no     -->
+  <!-- goal's command names them: evaluation data, a train/validation split, a fixed seed.        -->
+  <!-- The files a goal's command names are protected already. A cycle that changed any of them   -->
+  <!-- is rejected before it is measured. Example: data/eval/, config/seed.txt, tests/golden/*.json -->
+- **Stop after rejected**: 3
+  <!-- A goal rejected this many times in a row is set aside; when every open goal is, the        -->
+  <!-- session stops with TELESMA BLOCKED and the next start asks you whether to go on.           -->
+  <!-- none = never stop on this.                                                                 -->
+- **Keep rejected branches**: 10
+  <!-- The newest N branches of rejected attempts stay for you to look at (or merge by hand);     -->
+  <!-- older ones are deleted — their entry in IMPROVE.md stays, and so does their code, under    -->
+  <!-- refs/telesma/improve/<cycle> (not a branch; nothing deletes it). all = never delete.       -->
+
 ## Working directories
 
 <!-- Directories OUTSIDE the repository that Claude may access without asking.           -->

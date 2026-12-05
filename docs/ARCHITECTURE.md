@@ -1017,3 +1017,74 @@ What is Telesma's own:
 
 Not measured yet: how many real defects a reviewer finds on diffs alone, and how many blockers are
 false. The log (`.git/telesma-review/reviews.jsonl`) holds outcome, findings, time and tokens for that.
+
+## 26. The improve mode: a loop that is not allowed to grade itself
+
+A model asked to "improve the project" always finds something, calls it better and moves on — the
+code churns and nothing says whether it gained. Mode 5 (format 25) makes the loop possible by
+taking three things away from the model.
+
+- **The verdict is a number.** A goal is a command that prints one, with a direction, a target and
+  a minimal gain (`## Improve`, under the trust gate because the commands run on the machine). The
+  task tool measures before the cycle and after it; the model's opinion of its change is recorded
+  as a conclusion and decides nothing. Goals without a number were left out on purpose: they need
+  a person's judgment per change, which is a different mechanism.
+- **A cycle is a branch, so a rejection costs nothing to undo.** Everything a cycle writes — code,
+  the change request, plan tasks, history rows — lives on `telesma/improve/<n>-<goal>`. Accepted:
+  merged with `--no-ff`, the merge commit carrying the hypothesis and the numbers. Rejected: the
+  base branch never saw it, so there is no revert commit, no plan to clean and no phase tag
+  pointing at code the base does not hold (inside a cycle `done` and `changes-done` do not ask for
+  the phase suite; the full suite runs once, at `improve finish`). The alternative — commit on the
+  base, revert on no gain — leaves the base's history and state files describing work that is gone.
+- **The memory is the script's, and it lives on the base.** `telesma/state/IMPROVE.md` gets one
+  entry per attempt, accepted or not, plus a one-line list of rejected hypotheses that never
+  rotates; `IMPROVE.jsonl` keeps the numbers. Branches alone would not do: nobody reads twenty
+  diffs to learn why something did not work, and a branch is deleted after `Keep rejected
+  branches` newer ones. `improve next` prints the goal's rejected hypotheses, and `improve begin`
+  refuses one that shares three quarters of its words with a rejected one unless the model says
+  what differs. Task numbers repeat across cycles (a rejected cycle's Phase 7 never reached the
+  base), so the log and the branch names use the cycle number.
+
+A target nearer than the minimal gain is the one case where a smaller gain is accepted: from 0.66 s
+with a target of 0.6 and a minimal gain of 0.1 no change could gain enough without overshooting to
+0.56, and the live test rejected 0.58 as "no gain". Reaching the target counts there, on a value
+measured twice with the worse number deciding — the same rule that guards `TELESMA COMPLETE`.
+
+- **The record can be read years later.** A project outlives its goals, its model and its
+  libraries, so an attempt carries what is needed to judge it again: the goal as it was defined
+  when the verdict was given (a target lowered since would otherwise rewrite history), the model
+  and the Telesma version that made it, and the commit it started from. A change of the goals is
+  written by the script at the next `improve next`, whoever edited `## Improve` and however — the
+  goals stay in `config.md` because that is where the trust gate confirms what runs on a machine;
+  the record is their history. A rejected attempt's code is kept under `refs/telesma/improve/<n>`:
+  a branch list with two hundred dead branches is unusable, and a pruned branch is gone for good.
+  `improve history` prints the timeline (goal changes between the attempts, filters by goal,
+  period, verdict and model), which also tells an improve change from the person's own: a cycle's
+  request is `improve-<n>-<goal>.md` and its merge commit says so. `improve history --retry` and a
+  line in `improve next` name the rejected attempts another model made — a newer model may take
+  one again with `--again`; what the numbers refuted stays refuted. Libraries that appeared since
+  are not detected: the person says so in the goals conversation.
+
+- **A measure may cost minutes.** With a trained model the measure is the training run. The last
+  measurement is kept with the commit and the goals it was taken on and reused while `git diff`
+  from that commit shows nothing but the improve record — after a rejection the base is the
+  measured base, after a merge it is the measured tree — so a cycle pays for one measurement, not
+  two. And the guard's protection (Edit and Write of the files a command names) is not enough when
+  the number depends on data: `Protected paths` adds what the person names, and `improve finish`
+  checks the cycle's commits, so a file rewritten by a shell command is caught as well — the cycle
+  is rejected before anything is measured.
+
+What keeps the number honest: the goals guard each other (a goal other than the chosen one may not
+lose more than its own minimal gain), the guard refuses an edit of the files a goal's command
+names and of the record, and the existing `tests` / `weakenings` checks see deleted and skipped
+tests in the cycle's commits. A determined model can still write to a measure file through a shell
+command — as with the rest of the guard, this keeps a careless model in line; the person reading
+IMPROVE.md and the merge commits is the layer above it.
+
+Stopping: every goal at its target is `TELESMA COMPLETE`; a goal rejected `Stop after rejected`
+times in a row is set aside, and when every open goal is, the session stops through the same door
+as the session budget (BLOCKED.md, the guard refusing everything but reads, the person's "go on"
+at the next start, which also restarts the count).
+
+Not built yet: the GitHub flow (a cycle as a pull request closed without a merge), and a rollback
+of what git ignores — dependencies a rejected branch installed stay installed.
