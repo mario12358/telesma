@@ -477,6 +477,7 @@ same either way.
 | `--setup` | Configuration menu on an existing project: the state of every module, pick one to change ([Setup wizard](#setup-wizard)). Exits afterwards. |
 | `--integrations` | Run only the integrations wizard on an existing project; writes only `telesma/config.md`. |
 | `--sync-specky` | With `Tracker: specky`: a short Claude session that turns Specky changes into files in `telesma/changes/`. No loop. |
+| `--web [--port N] [--host ADDR] [--no-open] [--write]` | The project in a browser, read-only and live, on this machine only ([WEB.md](WEB.md)). Port 4780 or the next free one; no Claude session. `--host 0.0.0.0` inside a container, to open the page from the host machine. |
 | `-h`, `--help` | Show help. |
 
 Environment variables: `TELESMA_TRUST_CONFIG=yes` (accept `config.md` without a terminal, see the

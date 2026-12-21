@@ -702,6 +702,10 @@ to `telesma/state/WAITING.md` with the GitHub integration.
 
 ## 18. Monitoring progress
 
+**In a browser** — `telesma --web-only /path/to/project` (or `--web`, together with a session) opens a read-only page that follows the files
+below while a session works: the task in progress, what waits for you, the plan, versions,
+statistics, the improve goals ([WEB.md](WEB.md)).
+
 **In `telesma/state/PLAN.md`** — checkboxes:
 
 ```markdown

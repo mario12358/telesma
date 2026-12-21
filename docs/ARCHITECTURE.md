@@ -1088,3 +1088,84 @@ at the next start, which also restarts the count).
 
 Not built yet: the GitHub flow (a cycle as a pull request closed without a merge), and a rollback
 of what git ignores — dependencies a rejected branch installed stay installed.
+
+## 27. The web view: one more reader, no new state
+
+The owner asked for a page that shows where a project stands — for a reader who is not technical
+(versions, what changed) and for the numbers (work done, what is left, the improve mode's goals) —
+kept in sync live, without new files. `telesma --web` (`tools/telesma-web.py`, the page
+`tools/web/index.html`, user doc `docs/WEB.md`) is that, and the decisions behind it:
+
+- **No store.** Everything shown already existed: the plan and its archive, the report, the
+  `v*` tags with their scenario files, the usage record in `.git/`, the improve record, the check
+  log, the journals of modes 2 and 3. The view is a ninth parser of the contract, built on
+  `telesma_state.py`, `telesma_usage.py` and `telesma_improve.py`, so the plan it shows is the plan
+  `next` reads. The one thing the files did not say was the mode of a session still running —
+  usage rows are written when a session ends — so the launcher now writes it next to the lock's pid.
+- **"What changed, in plain words" needed no new file either.** The release tag's message is two
+  to four sentences in product language, and the scenario file of section 15.7 already carries a
+  `## What this version changes` table with an "Intended change" column. The view reads both.
+- **Server-Sent Events, not WebSockets.** The view only reads, so one direction is enough; the
+  standard library has an HTTP server and no WebSocket; the browser reconnects by itself. A later
+  write side is an ordinary `POST` beside it — and what it would write is already a file
+  (`telesma/changes/`, an answer in `QUESTIONS.md`, the goals of `## Improve`).
+- **Polling, on purpose.** The standard library cannot watch files. One `stat` per watched file per
+  second costs nothing, and the snapshot of the test project takes under a second cold; parts that
+  need `git log` are cached by the state of the refs.
+- **Local only, and still closed.** Bound to `127.0.0.1`, a token in the address (a cookie
+  afterwards), the `Host` header checked — a page on the internet can make a browser send requests
+  to localhost, and the judge log and the transcripts behind the counters are this machine's data.
+  From `PERMISSIONS.jsonl` only counters leave the process; `tools/test-web.py` pins that with a
+  canary, and pins "reads only" by hashing the whole tree before and after.
+- **`--host`, because sessions run in containers.** The owner's own sessions run in one container
+  per project, and a view bound to the container's loopback cannot be opened from the host. Running
+  it on the host against the mounted folder reads the same files but cannot tell a running session
+  (the lock's pid is the container's), has no transcripts, and makes the host's git read a
+  `.git/config` the agent can write. So the view runs in the container and `--host 0.0.0.0` lets
+  it listen there: a flag the person types, with the token kept and a DNS name in `Host` still
+  refused — an IP address in `Host` cannot be the product of a rebinding attack.
+- **Before the lock and the format gate.** A view that took the start lock could not run next to
+  the session it exists to watch.
+- **The live view, after the plain version failed its first real use.** The first cut showed only
+  the reserved task and counters. The owner's first session with it was mode 1 on a finished plan,
+  fixing reported bugs by conversation: no task was reserved, no state file changed, and the page
+  stood still while the session worked. State files say what was finished, not what is happening.
+  The live view therefore reads the end of the running session's transcript: the person's request,
+  the model's messages, each tool call with its command and outcome, the session's to-do list, and
+  whether the last word was the model's (then it waits for the person). Text passes through
+  telemetry's `SECRETS`; the text of an edit, file contents and tool output are never read into
+  the snapshot. Uncommitted files come from `git --no-optional-locks status` — without the flag
+  status rewrites the index, in a repository a session is using.
+
+- **Full insight, and where the line is.** The owner's next finding was the same in another
+  shape: decisions, the README, the specification, the archives and the text of manual scenarios
+  were on disk and not on the page. The view now has a place for each (Decisions, Documents,
+  Specification, Configuration, a card per task, the archives merged into their lists). Documents
+  are the one thing not carried by the snapshot: the snapshot is pushed whole on every change, so
+  it holds the document **list**, and a text is fetched when its page is opened (`/api/doc`) or
+  when the search is first used (`/api/texts`). The line that stays: Markdown documents from a
+  fixed set of places, never source code, never a file named like a secret, never through a
+  symlink that leaves the project; a literal secret in config.md is masked.
+- **The way back is the files, too (`--write`).** The owner asked to tick manual scenarios on the
+  page, and next to describe a new end-to-end scenario there. No second channel was built: every
+  decision of a person is already a file, so the page becomes a second way of writing the files a
+  person writes by hand — scenario results, a request in `telesma/changes/` — and Telesma stays the
+  only writer of its own state. What needs work (a bug, a new test) goes into the request queue
+  and is done by a session; the page then shows its fate from the same files. The first step was
+  three named operations behind a flag; the second added the fourth — a scenario a tester found
+  missing, written as a `kind: feature` request in a fixed skeleton (no new kind: a new test is new
+  scope, and a new structural token would have meant a migration for nothing). The session that
+  takes it writes the end-to-end test; the page never writes a test or a scenario file's content. Committing the results is one of them because an
+  uncommitted scenario file blocks the next release (section 15's clean-tree rule), and it is
+  refused during a session so the index is never touched under a working loop.
+- **Search runs in the page.** The page already holds every entry, so the index is built there —
+  no index on the server, nothing stored, and it follows the live snapshot for free. Every word
+  must occur (substring, case and diacritics ignored); type buttons narrow the result, since the
+  reader is often not technical and a `kind:` prefix syntax would be one more thing to learn.
+
+Found while building it: `os.kill(pid, 0)`, the usual "is this process alive", **terminates** the
+process on Windows — and the lock's pid there is Git Bash's own numbering. The liveness check asks
+Bash (`kill -0`) on Windows, as the launcher's lock does.
+
+Not built: several projects in one page (one server per project instead; each takes the next free
+port), a write side, and a static export for someone without access to the machine.

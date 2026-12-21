@@ -51,6 +51,7 @@ and the diagnosis with `--repair`.
 | `telesma/state/CHECK_EXCEPTIONS.md` | Waived check findings, one fingerprint per line. Every write asks you. | You |
 | `telesma/state/CHECKS.jsonl` | Log of check runs (never secret content). Machine data, in `.git/info/exclude`; one that git still tracks (a project migrated from an older layout) leaves git with the next commit of the task tool and stays on disk. | Checks hook |
 | `telesma/state/PERMISSIONS.jsonl` | Log of permission-judge decisions with full commands. Stays on this machine; in `Ignore on commit`. | Judge hook |
+| `telesma/state/.telesma-lock/` | The start lock while a launcher works on the project: `pid`, `project` and — once the mode is chosen — `mode` (the web view names a running session's mode from it). Machine data, in `.git/info/exclude`; removed when the launcher ends. | Launcher |
 | `telesma/state/.telesma-version` | The project's state-format version. Gates one-time migrations. Committed. | Launcher |
 | `telesma/state/.telesma-manifest` | Template hash last delivered per file, so untouched files update automatically and edited ones are never overwritten. | Launcher |
 

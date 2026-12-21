@@ -1,0 +1,1277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telesma</title>
+<!--
+The page of the web view (tools/telesma-web.py serves it; see docs/WEB.md). One file, no build
+step, nothing loaded from outside: it must work offline. It draws what /api/state says and what
+/api/events pushes; it sends nothing. Texts live in I18N below (en, pl) — a new language is one
+more object there; what the project's files say is shown as written.
+-->
+<style>
+:root{
+  --bg:#F5F6F8; --card:#FFFFFF; --line:#E4E7EC; --soft:#F0F2F5; --track:#ECEEF2;
+  --ink:#14171C; --ink2:#3F4856; --muted:#566070; --faint:#9AA3B0;
+  --accent:#3B5BDB; --accent-soft:#E7ECFB;
+  --good:#1F8A4C; --good-ink:#14603A; --good-soft:#E6F4EC;
+  --warn:#C77A12; --warn-ink:#8A4B06; --warn-soft:#FCEFD9;
+  --bad:#C2362B; --bad-ink:#99231A; --bad-soft:#FBE9E7;
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;
+  --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --display:"Space Grotesk",Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0F1216; --card:#171B21; --line:#272D36; --soft:#1E232B; --track:#262C35;
+  --ink:#ECEFF3; --ink2:#C3CAD4; --muted:#98A2B0; --faint:#6B7584;
+  --accent:#8CA2FF; --accent-soft:#1E2748;
+  --good:#3FB56F; --good-ink:#7FD9A2; --good-soft:#143023;
+  --warn:#E0A03C; --warn-ink:#F0C27A; --warn-soft:#3A2A10;
+  --bad:#E5665B; --bad-ink:#F2A199; --bad-soft:#3B1A17;
+  color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans)}
+h1,h2,h3,p,ul,ol{margin:0}
+ul,ol{padding:0;list-style:none}
+a{color:var(--ink2);text-decoration:none}
+a:hover{color:var(--ink)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+code{font:12.5px var(--mono);background:var(--soft);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:13px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.app{display:flex;flex-wrap:wrap;min-height:100vh}
+nav.side{flex:1 0 220px;max-width:100%;padding:24px 16px;background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:24px}
+@media (min-width:860px){nav.side{max-width:240px;position:sticky;top:0;height:100vh;overflow:auto}}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px;font:600 17px var(--display);letter-spacing:-.01em}
+.navlist{display:flex;flex-direction:column;gap:2px}
+.navlist a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 12px;border-radius:8px}
+.navlist a[aria-current="page"]{background:var(--soft);color:var(--ink);font-weight:600}
+.count{font-size:12px;font-weight:600;border-radius:99px;padding:1px 8px;background:var(--warn-soft);color:var(--warn-ink)}
+.count.stop{background:var(--bad-soft);color:var(--bad-ink)}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:12px;padding:0 8px}
+.live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.dot.good{background:var(--good)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.accent{background:var(--accent)}
+.seg{display:flex;gap:4px;background:var(--soft);border-radius:8px;padding:3px;width:fit-content}
+.seg button{border:0;border-radius:6px;padding:6px 12px;font-size:12px;background:transparent;color:var(--muted);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);font-weight:600}
+main{flex:999 1 560px;min-width:0;padding:32px 40px 56px;display:flex;flex-direction:column;gap:24px}
+@media (max-width:700px){main{padding:24px 16px 40px}}
+header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+h1{font:600 28px var(--display);letter-spacing:-.02em;text-wrap:balance}
+h2.sec{font-size:16px;font-weight:600}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:10px;border-radius:99px;padding:8px 16px;font-weight:600;background:var(--soft);color:var(--ink2)}
+.pill.good{background:var(--good-soft);color:var(--good-ink)}
+.pill.warn{background:var(--warn-soft);color:var(--warn-ink)}
+.pill.bad{background:var(--bad-soft);color:var(--bad-ink)}
+.grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.grid.tiles{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.card.tile{padding:20px;gap:6px}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.big{font:600 30px var(--display);letter-spacing:-.02em}
+.big small{font:400 14px var(--sans);color:var(--muted);letter-spacing:0}
+.lead{font:600 20px var(--display);letter-spacing:-.01em;overflow-wrap:anywhere}
+.bar{height:6px;border-radius:99px;background:var(--track);overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:99px;background:var(--accent)}
+.bar>i.good{background:var(--good)}.bar>i.bad{background:var(--bad)}
+.stack{display:flex;flex-direction:column;gap:14px}
+.stack.tight{gap:6px}
+.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.item{display:flex;gap:12px;align-items:flex-start}
+.item>.mark{margin-top:6px;width:8px;height:8px;border-radius:2px;flex:none;background:var(--faint)}
+.mark.stop{background:var(--bad)}.mark.act{background:var(--warn)}.mark.info{background:var(--accent)}
+.feed>li{display:flex;gap:12px;align-items:baseline;padding:10px 0;border-top:1px solid var(--soft)}
+.feed>li:first-child{border-top:0}
+.feed .when{flex:none;width:92px;font-size:12px;color:var(--muted)}
+.feed .what{min-width:0;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:6px 14px;font-size:13px;cursor:pointer;color:var(--ink2)}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--card);border-color:var(--ink);font-weight:600}
+.navgroup{padding:14px 12px 4px;font-size:11px}
+.navgroup:first-child{padding-top:0}
+.navlist a{min-height:34px}
+.searchbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--muted);cursor:pointer;text-align:left}
+.searchbtn:hover{color:var(--ink)}
+kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--muted)}
+#search{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;justify-content:center;align-items:flex-start;padding:8vh 16px 16px}
+#search[hidden],#panel[hidden]{display:none}
+.search-box{width:min(760px,100%);max-height:84vh;display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+#search-input{width:100%;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+#search-results{overflow:auto;display:flex;flex-direction:column;gap:2px;min-height:60px}
+.hit{display:flex;flex-direction:column;gap:4px;text-align:left;border:0;background:transparent;border-radius:8px;padding:10px 12px;cursor:pointer;width:100%}
+.hit:hover,.hit[aria-selected="true"]{background:var(--soft)}
+.hit-top{display:flex;gap:10px;align-items:baseline;min-width:0}
+.hit-title{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}
+.hit-text{overflow-wrap:anywhere}
+mark{background:var(--warn-soft);color:var(--warn-ink);border-radius:3px;padding:0 1px}
+#panel{position:fixed;inset:0;z-index:20;display:flex;justify-content:flex-end}
+.shade{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.panel{position:relative;width:min(560px,100%);height:100%;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:24px;display:flex;flex-direction:column;gap:20px}
+.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+[data-task]{cursor:pointer;border-radius:6px}
+[data-task]:hover{background:var(--soft)}
+a.ext{color:var(--accent)}
+a.ext:hover{text-decoration:underline}
+.marked{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px;background:var(--accent-soft);transition:outline-color .6s,background-color .6s}
+.marked.fading{outline-color:transparent;background:transparent}
+.card.marked{background:var(--card)}
+details.card.flat{padding:4px 24px;gap:0}
+.toc{display:flex;flex-direction:column;gap:4px}
+.toc .l3{padding-left:18px;font-size:13px}
+.doc{display:flex;flex-direction:column;gap:12px;max-width:86ch;overflow-wrap:anywhere;font-size:15px;line-height:1.6}
+.doc h2{font:600 24px var(--display);margin-top:8px}
+.doc h3{font:600 19px var(--display);margin-top:16px;padding-top:16px;border-top:1px solid var(--soft)}
+.doc h4{font-size:16px;font-weight:600;margin-top:8px}
+.doc h5{font-size:14px;font-weight:600}
+.doc ul,.doc ol{padding-left:24px;display:flex;flex-direction:column;gap:4px}
+.doc ul{list-style:disc}.doc ol{list-style:decimal}
+.doc li.check{list-style:none;margin-left:-22px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.doc li.check>span:last-of-type{flex:1;min-width:0}
+.doc li>ul,.doc li>ol{margin-top:4px;flex-basis:100%}
+.doc li>pre{margin-top:4px}
+.doc a{color:var(--accent)}
+.doc hr{border:0;border-top:1px solid var(--line);width:100%}
+.doc blockquote{margin:0;padding:4px 14px;border-left:3px solid var(--line);color:var(--ink2);display:flex;flex-direction:column;gap:8px}
+.doc th,.doc td{text-align:left;vertical-align:top;padding:6px 10px;border-bottom:1px solid var(--soft)}
+.doc th{color:var(--muted);font-weight:600}
+.tablewrap{overflow-x:auto}
+pre.code{margin:0;font:12.5px/1.5 var(--mono);background:var(--soft);border-radius:8px;padding:12px 14px;overflow-x:auto;white-space:pre}
+.write{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:12px;border:1px dashed var(--line);border-radius:10px}
+.write.row{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:8px 0}
+.write textarea,.write input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.write textarea{width:100%;resize:vertical}
+.chip.on-good{background:var(--good);border-color:var(--good);color:#fff}
+.chip.on-bad{background:var(--bad);border-color:var(--bad);color:#fff}
+.chip:disabled{opacity:.5;cursor:not-allowed}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;max-width:min(560px,92vw);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+#toast.bad{background:var(--bad);color:#fff}
+#toast[hidden]{display:none}
+.steps{list-style:decimal;padding-left:22px;display:flex;flex-direction:column;gap:4px}
+.prose{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:8px;padding:12px 14px;font-size:14px}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 8px;background:var(--soft);color:var(--ink2);white-space:nowrap}
+.tag.good{background:var(--good-soft);color:var(--good-ink)}
+.tag.warn{background:var(--warn-soft);color:var(--warn-ink)}
+.tag.bad{background:var(--bad-soft);color:var(--bad-ink)}
+.tag.accent{background:var(--accent-soft);color:var(--accent)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 12px 9px 0;border-bottom:1px solid var(--soft);vertical-align:top}
+td.r,th.r{text-align:right}
+td .num{white-space:nowrap}
+tr:last-child td{border-bottom:0}
+details{border-top:1px solid var(--soft)}
+details:first-of-type{border-top:0}
+summary{cursor:pointer;list-style:none;padding:12px 0;display:flex;gap:12px;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(-45deg);flex:none;transition:transform .15s}
+details[open]>summary::before{transform:rotate(45deg)}
+@media (prefers-reduced-motion:reduce){summary::before{transition:none}}
+.detail{padding:0 0 16px 18px;display:flex;flex-direction:column;gap:8px}
+.task{display:flex;gap:10px;align-items:flex-start;padding:6px 0}
+.box{flex:none;margin-top:3px;width:14px;height:14px;border-radius:4px;border:1.5px solid var(--faint)}
+.box.done{background:var(--good);border-color:var(--good)}
+.box.human{border-color:var(--warn);background:var(--warn-soft)}
+.kv{display:grid;grid-template-columns:minmax(110px,max-content) 1fr;gap:4px 16px}
+.kv dt{color:var(--muted);font-size:13px}
+.kv dd{margin:0;overflow-wrap:anywhere}
+svg{display:block;max-width:100%}
+svg text{font:11px var(--sans);fill:var(--muted)}
+.empty{color:var(--muted);padding:8px 0}
+.gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.gallery figure{margin:0;display:flex;flex-direction:column;gap:6px}
+.gallery img,.gallery video{width:100%;border-radius:8px;border:1px solid var(--line);background:var(--soft)}
+.gallery figcaption{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.clamp{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.bubble{border-radius:10px;padding:10px 12px;background:var(--soft);flex:1}
+.bubble.prompt{background:var(--accent-soft)}
+.rich{font-size:inherit;gap:8px;max-width:none}
+.rich h2,.rich h3,.rich h4,.rich h5{font-family:inherit;font-size:15px;font-weight:600;margin-top:6px;padding-top:0;border-top:0}
+.rich h2{font-size:16px}
+.bubble pre.code,.prose pre.code{background:var(--card);border:1px solid var(--line)}
+.clampbox{max-height:9.6em;overflow:hidden}
+.pulse{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="Views">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9" fill="none" stroke="var(--accent)" stroke-width="2"/><circle cx="11" cy="11" r="3.5" fill="var(--accent)"/></svg>
+      <span>telesma</span>
+    </div>
+    <button type="button" class="searchbtn" id="search-open"></button>
+    <div class="navlist" id="nav"></div>
+    <div class="side-foot">
+      <div class="live" aria-live="polite"><span class="dot" id="live-dot"></span><span id="live-text"></span></div>
+      <div class="seg" role="group" aria-label="Language" id="langs"></div>
+    </div>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="panel" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="search" hidden><div class="search-box" role="dialog" aria-label="Search"><input id="search-input" type="search" autocomplete="off" spellcheck="false"><div class="chips" id="search-types"></div><div id="search-results"></div></div></div>
+<script>
+"use strict";
+const I18N = {
+en: {
+  nav: {dashboard:"Dashboard", live:"Live", attention:"Needs you", releases:"Versions", scenarios:"Scenarios", plan:"Plan", changes:"Change requests", decisions:"Decisions", docs:"Documents", spec:"Specification", config:"Configuration", todo:"To do", stats:"Statistics", sessions:"Sessions", improve:"Improve", quality:"Quality and security"},
+  live_on:"Live", live_ago:"refreshed {0} ago", live_off:"Disconnected, retrying", loading:"Reading the project…", just_now:"just now",
+  state: {working:"Working", waiting:"Waiting for a merge", blocked:"Blocked", clarify:"Clarification", done:"Plan complete", idle:"No session running"},
+  mode: {"1":"autonomous", "2":"bugfix", "3":"review", "4":"artifacts", "5":"improve", setup:"setup", survey:"survey", clarify:"clarification", "?":"other"},
+  mode_of:"{0} mode",
+  version_line:"Version {0} · released {1}", no_version:"No version released yet", changes_since:"{0} changes since the release", commits_total:"{0} commits",
+  now:"Now", task:"Task", phase:"Phase", attempt:"attempt {0} of {1}", attempt_n:"attempt {0}", since:"since {0}", refusals:"refusals: {0}", committed:"committed, finishing",
+  now_idle:"No session is running on this project.", now_between:"A session is running; no task is reserved at the moment.", last_task:"Last task", session_since:"Session started {0}", tasks_in_session:"tasks this session: {0}",
+  improve_cycle:"Improve cycle {0} · goal {1}",
+  attention:"Needs your attention", nothing_waits:"Nothing waits for you.",
+  att: {
+    blocked:"Telesma is blocked", waiting:"Waiting for pull requests to be merged", e2e:"End-to-end tests wait for you to run them",
+    questions:"Clarification: {n} of {total} entries are open", human_tasks:"Tasks waiting on a person: {n}", findings:"Checks block the last commit: {n}",
+    improve_interrupted:"Improve cycle {n} ({goal}) was interrupted", improve_stopped:"Improve stopped: every open goal was set aside ({n})",
+    release_ready:"A version can be released: {n} changes since {since}", release_first:"A first version can be released: {n} changes",
+    scenarios_broken:"{tag}: manual scenarios that do not work: {n}", scenarios_open:"{tag}: manual scenarios not checked yet: {n} of {total}", changes:"Change requests in the queue: {n}"},
+  att_hint: {
+    e2e:"Run them outside the sandbox, then confirm in a terminal.", questions:"Start Telesma with -i to answer them.", improve_interrupted:"The next start of mode 5 asks what to do with it.",
+    improve_stopped:"The next start of mode 5 asks whether to go on.", release_ready:"The full suite is green. Ask for a version in a session.", changes:"Telesma takes them at the next start.",
+    human_tasks:"Marked ⛔ in the plan: the loop cannot do them."},
+  tiles: {plan:"Plan progress", of_tasks:"of {0} tasks", left:"{0}% · {1} left in {2} phases", all_done:"100% · nothing left",
+    tests:"Tests", green:"passing", last_run:"Full run {0}", red_n:"failing: {0}", no_runs:"No full run yet",
+    work:"Work done", hours:"hours", minutes:"minutes", work_sub:"{0} tokens · {1} commits", decide:"Waiting", items:"items", decide_sub:"requests: {0} · backlog: {1}"},
+  plan:"Plan", whole_plan:"Whole plan", activity:"Recent activity", all_sessions:"All sessions", versions:"Versions", release_history:"Release history", cycles_link:"Cycles and hypotheses",
+  phases_done:"Phases {0} · complete", phase_n:"Phase {0}", no_plan:"There is no plan yet. It appears after the clarification.",
+  live: {title:"Running session", sub:"What the session is doing right now. Secrets are filtered out; file contents and tool output are not shown.", none:"No session is running on this project. Start Telesma and this page follows it.", outside:"Working outside the plan", waiting:"Waiting for your reply", waiting_sub:"The session finished its turn and waits for you in the terminal.", running:"in progress", error:"error", stream:"What is happening", you:"You", model:"Telesma", asked:"Last request", compact:"The conversation was compacted", todos:"The session's own list", no_todos:"The session keeps no list at the moment.", no_steps:"Nothing yet.", changed:"Uncommitted files", changed_n:"uncommitted files: {0}", clean:"Nothing uncommitted.", commits:"Last commits", more:"Live view", st_waiting:"Waits for you", st_tool:"Running: {0}", st_thinking:"The model is working", st_idle:"Idle", ago_s:"{0} s ago", ago_m:"{0} min ago", ago_h:"{0} h ago", context:"context {0}", tokens:"tokens {0}", tools:"tool calls {0} · errors {1}", compactions:"compactions: {0}"},
+  feed: {task:"Task done", suite:"Full suite", change:"Change request applied", decision:"Decision", bugfix:"Bug fixed", improve_ok:"Improve cycle {0} merged", improve_no:"Improve cycle {0} rejected", release:"Version released", commit:"Commit", session:"Session ended · {0} · tasks: {1} · {2} min"},
+  rel: {m_ok:"works", m_broken:"does not work", m_open:"not checked", f_kind:"Kind", f_steps:"Steps", f_expected:"Expected", f_failure:"Failure signal", f_reference:"Reference", f_measured:"Measured value", f_result:"Result", f_note:"Tester's note", no_detail:"The file gives only the result line.", unreleased:"Not released yet", unreleased_sub:"{0} changes since {1}", unreleased_first:"{0} changes, no version yet", what_changed:"What changed", scenarios:"Manual scenarios", sc_ok:"work: {0}", sc_broken:"do not work: {0}", sc_open:"not checked: {0}",
+    no_scenarios:"No scenarios file for this version.", counts:"{0} commits · tasks: {1}", none:"No version has been released. Telesma proposes one after a green phase.", tasks_waiting:"Tasks finished since the release"},
+  filter: {all:"All", open:"Open", done:"Done", accepted:"Merged", rejected:"Rejected"},
+  planv: {archived:"archived", rework:"rework", test:"test", human:"waits for a person", pr:"PR #{0}", requires:"requires {0}", ac:"Acceptance criteria", none_open:"Every task is done."},
+  todo: {backlog_done:"Backlog — done",open_tasks:"Open tasks", next_up:"showing the first {0} of {1}", changes:"Change requests in the queue", no_changes:"The queue is empty. Put a file into telesma/changes/ to ask for a change.", backlog:"Backlog", no_backlog:"The backlog is empty.", questions:"Open clarification entries", promoted:"promoted"},
+  stats: {tasks:"Tasks done", commits:"Commits", time:"Working time", tokens:"Tokens", lines:"Lines added", lines_sub:"removed: {0}", test_share:"Share of tests", test_share_sub:"of the lines added",
+    per_day:"Tasks per day", by_phase:"By phase", by_model:"By model", by_mode:"By mode", tries:"Attempts per task", tries_1:"first attempt", tries_2:"second", tries_3:"third or later",
+    runs:"Full test runs", problems:"Problem log", no_usage:"The usage record is empty on this machine: tokens and time appear after the first session started here.", sessions:"Sessions", turns:"Steps", output:"Output", minutes_col:"Minutes", tasks_col:"Tasks", tokens_col:"Tokens", model:"Model", mode_col:"Mode", passing:"passing", no_problems:"No problems logged."},
+  sess: {from:"Start", to:"End", mode:"Mode", minutes:"Min", tasks:"Tasks", tokens:"Tokens", model:"Model", tools:"Tool calls", errors:"errors: {0}", live:"running", none:"No session of this kind is recorded on this machine.",
+    journal_bugfix:"Bug fixes", journal_review:"Code reviews", journal_talk:"Decisions from conversations", journal_artifacts:"Screens and recordings", talks:"Conversations", no_entries:"No entries yet.", screens:"Screens", flows:"Flows", history:"Task history", limited:"Transcripts stay on this machine for about 30 days; older sessions keep their counters only."},
+  imp: {off:"The improve mode has no goals in this project. Start mode 5 to set them with Telesma.", goals:"Goals", now:"now", target:"target {0}", higher:"higher is better", lower:"lower is better", reached:"reached", set_aside:"set aside", retired:"no longer a goal", started_at:"from {0}", gain:"minimal gain {0}",
+    merged_n:"merged: {0}", rejected_n:"rejected: {0}", cycles:"Cycles", cycle:"Cycle {0}", hypothesis:"Hypothesis", scope:"Scope", conclusion:"Conclusion", measurements:"Measurements", made_by:"Made by", code:"Code", again:"Tried again because",
+    pending:"Cycle {0} is in progress · goal {1}", interrupted:"Cycle {0} was interrupted · goal {1}", changes:"Goal changes", notes:"Notes for the cycles", no_cycles:"No cycle has run yet.", accepted:"merged", rejected:"rejected"},
+  q: {open_map:"Open the attack-surface map", off:"Quality checks are off in this project (## Checks → Enabled: no).", checks:"Checks", when:"When", check:"Check", runs:"Runs", last:"Last run", result:"Result", findings:"Recent findings", no_findings:"No findings recorded.", exceptions:"Waived findings", security:"Attack surface", routes:"Routes", public:"Public", unknown:"Unresolved", roles:"Roles", outbound:"Outbound hosts",
+    judge:"Permission judge", judge_sub:"Decisions on this machine, counters only", no_map:"No attack-surface map in this project.", blocked_n:"blocked: {0}", warned_n:"warned: {0}"},
+  dec: {clean:"clean", warn:"warning", block:"blocks", exception:"waived", error:"error"},
+  chg: {sub:"What you asked for through telesma/changes/ and what became of it.", queue:"In the queue", taken:"Taken into the plan", t_queue:"in the queue", t_taken:"taken", t_tasks:"Open tasks", t_open:"tasks still open", t_open_sub:"from requests already taken", queue_sub:"Telesma takes them at the next start", by_kind:"{0} bugs · {1} corrections · {2} features",
+    none_taken:"No request has been taken yet.", all:"All", critical:"critical", withdrawn:"withdrawn", done:"done", in_progress:"tasks {0} of {1}", applied:"in the plan", affects:"Affects", source:"Bug source", detected:"Detected by", modified:"Changed tasks", rework:"Rework phase", tasks:"Tasks from this request", request:"The request as written", no_text:"The request file is not in telesma/changes/processed/.", unknown:"no kind"},
+  scn: {sub:"Every test scenario of the project: the manual ones of each version with their results, the flows automated tests cover, and the ones testers found missing.",
+    manual:"Manual scenarios", f_all:"all", none_manual:"No version has a scenarios file yet.", none_match:"No scenario with this result.",
+    flows:"Automated flows (end-to-end)", flows_sub:"One step of telesma/spec/APP_FLOW.md is one end-to-end test.", no_flows:"The project has no APP_FLOW.md, so its automated flows are not listed here.", step:"Step {0}",
+    proposed:"Described by testers", no_proposed:"No scenario was described from this page yet.", waiting:"in the queue", taken:"taken", withdrawn:"withdrawn",
+    add:"A scenario that is missing", add_sub:"Describe a path nobody tests yet. It goes to Telesma's queue as a change request; a session covers it with an end-to-end test, or adds it to the manual scenarios when it cannot be automated.",
+    add_off:"To describe a missing scenario here, start the view with --write.",
+    title:"What to check — one sentence", area:"Area (screen or function, optional)", steps:"Steps — one per line, as a person performs them", expected:"Expected — what tells you it worked",
+    send:"Send to Telesma", need:"Fill in the title, at least one step and the expected outcome.", sent:"Change request created —"},
+  wr: {your_result:"Your result", note_ph:"What you saw (required for \u201cdoes not work\u201d)", report:"Report as a bug", reported:"Reported as a change request", tester:"Tested by", commit:"Save the results in git", commit_wait:"A session is running — save them when it has finished.", dirty:"Results not committed yet.", saved:"Saved in the scenario file.", need_note:"Say in one sentence what you saw instead.", bug_done:"Change request created —", commit_done:"Committed —", e_failed:"Not saved.", e_offline:"The server did not answer."},
+  grp: {now:"Now", work:"Work", know:"Knowledge", measure:"Measurements"},
+  archived:"from the archive", close:"Close", units_kb:"{0} KB", units_mb:"{0} MB",
+  docs: {sub:"The project's documents as they are on disk: README, docs/, the specification, Telesma's context and archives.", toc:"Contents", empty:"The file is empty.", none:"There is no Markdown document in this project yet.", g_project:"Project", g_docs:"Documentation", g_state:"Telesma's context", g_spec:"Specification", g_archive:"Archives"},
+  dec_v: {sub:"What was agreed and what was learned: decisions from conversations, the decisions that still bind, known problems, fixes and reviews.", pinned:"pinned", t_journal:"Decisions", t_key:"Key decisions", t_known:"Known problems", t_log:"Problem log", t_bugfixes:"Bug fixes", t_reviews:"Reviews", key_sub:"The table Telesma reads at every start (PROJECT_CONTEXT.md), older rows from the archive included.", known_sub:"Pitfalls with their solutions, as Telesma keeps them for the next sessions.", log_sub:"Every problem met during the work, the archive included."},
+  spec: {sub:"What the project was built from: the specification, and what was settled during the clarification.", no_docs:"There is no file in telesma/spec/.", entries:"Questions, assumptions and contradictions", no_entries:"The clarification has not produced entries yet.", q:"Questions", a:"Assumptions", s:"Contradictions", open:"open"},
+  cfg: {sub:"Read-only. To change a setting, edit", none:"There is no configuration yet."},
+  cm: {title:"Commits", more:"and {0} more files", no_files:"No file list (a merge)."},
+  tcard: {done:"done", open:"open", now:"in progress", gone:"This task is no longer in the plan.", ac:"Acceptance criteria", requires:"Requires", needed_by:"Needed by", history:"History", tries:"attempts: {0}", minutes:"{0} min", commits:"Commits", from_change:"Came from the request", bugs:"Bugs traced to this task", problems:"Problems", decisions:"Decisions that mention it"},
+  find: {open:"Search", placeholder:"Search the whole project…", hint:"Type a word, a task number, a version or a file name. Every word must occur; put a phrase in quotes.", none:"Nothing found.", more:"showing the first {0} of {1} — narrow it with a button above", t_all:"All", t_task:"Tasks", t_change:"Change requests", t_decision:"Decisions", t_problem:"Problems", t_release:"Versions", t_question:"Clarification", t_backlog:"Backlog", t_improve:"Improve", t_commit:"Commits", t_doc:"Documents"},
+  kind: {bug:"bug", correction:"correction", feature:"feature", question:"question", operations:"operations"},
+  generated:"Read at {0}", read_only:"Read-only view. Nothing here changes the project.",
+  units: {k:"k", m:"M", b:"B"}
+},
+pl: {
+  nav: {dashboard:"Pulpit", live:"Na żywo", attention:"Wymaga uwagi", releases:"Wersje", scenarios:"Scenariusze", plan:"Plan", changes:"Zgłoszenia", decisions:"Decyzje", docs:"Dokumenty", spec:"Specyfikacja", config:"Konfiguracja", todo:"Do zrobienia", stats:"Statystyki", sessions:"Sesje", improve:"Improve", quality:"Jakość i bezpieczeństwo"},
+  live_on:"Na żywo", live_ago:"odświeżono {0} temu", live_off:"Rozłączono, ponawiam", loading:"Czytam projekt…", just_now:"przed chwilą",
+  state: {working:"Pracuje", waiting:"Czeka na scalenie", blocked:"Zablokowana", clarify:"Klaryfikacja", done:"Plan wykonany", idle:"Brak aktywnej sesji"},
+  mode: {"1":"autonomiczny", "2":"bugfix", "3":"review", "4":"artefakty", "5":"improve", setup:"konfiguracja", survey:"przegląd kodu", clarify:"klaryfikacja", "?":"inny"},
+  mode_of:"tryb {0}",
+  version_line:"Wersja {0} · wydana {1}", no_version:"Nie wydano jeszcze żadnej wersji", changes_since:"zmiany od wydania: {0}", commits_total:"commity: {0}",
+  now:"Teraz", task:"Zadanie", phase:"Faza", attempt:"próba {0} z {1}", attempt_n:"próba {0}", since:"od {0}", refusals:"odmowy: {0}", committed:"zacommitowane, kończy",
+  now_idle:"Na tym projekcie nie działa żadna sesja.", now_between:"Sesja działa; w tej chwili żadne zadanie nie jest zarezerwowane.", last_task:"Ostatnie zadanie", session_since:"Sesja od {0}", tasks_in_session:"zadania w tej sesji: {0}",
+  improve_cycle:"Cykl improve {0} · cel {1}",
+  attention:"Wymaga twojej uwagi", nothing_waits:"Nic na ciebie nie czeka.",
+  att: {
+    blocked:"Telesma jest zablokowana", waiting:"Czeka na scalenie pull requestów", e2e:"Testy end-to-end czekają, aż je uruchomisz",
+    questions:"Klaryfikacja: otwarte pozycje {n} z {total}", human_tasks:"Zadania czekające na człowieka: {n}", findings:"Kontrole blokują ostatni commit: {n}",
+    improve_interrupted:"Cykl improve {n} ({goal}) został przerwany", improve_stopped:"Improve zatrzymany: wszystkie otwarte cele odstawione ({n})",
+    release_ready:"Można wydać wersję: zmiany od {since}: {n}", release_first:"Można wydać pierwszą wersję: zmiany: {n}",
+    scenarios_broken:"{tag}: scenariusze ręczne, które nie działają: {n}", scenarios_open:"{tag}: scenariusze ręczne jeszcze niesprawdzone: {n} z {total}", changes:"Zgłoszenia w kolejce: {n}"},
+  att_hint: {
+    e2e:"Uruchom je poza piaskownicą, potem potwierdź w terminalu.", questions:"Uruchom Telesmę z -i, żeby odpowiedzieć.", improve_interrupted:"Następny start trybu 5 zapyta, co z nim zrobić.",
+    improve_stopped:"Następny start trybu 5 zapyta, czy kontynuować.", release_ready:"Pełne testy są zielone. Poproś o wersję w sesji.", changes:"Telesma weźmie je przy następnym starcie.",
+    human_tasks:"Oznaczone ⛔ w planie: pętla nie może ich wykonać."},
+  tiles: {plan:"Postęp planu", of_tasks:"z {0} zadań", left:"{0}% · zostało {1} w {2} fazach", all_done:"100% · nic nie zostało",
+    tests:"Testy", green:"zielonych", last_run:"Pełny przebieg {0}", red_n:"czerwone: {0}", no_runs:"Nie było jeszcze pełnego przebiegu",
+    work:"Wykonana praca", hours:"godz.", minutes:"min", work_sub:"tokeny: {0} · commity: {1}", decide:"W kolejce", items:"pozycji", decide_sub:"zgłoszenia: {0} · backlog: {1}"},
+  plan:"Plan", whole_plan:"Cały plan", activity:"Ostatnia aktywność", all_sessions:"Wszystkie sesje", versions:"Wersje", release_history:"Historia wydań", cycles_link:"Cykle i hipotezy",
+  phases_done:"Fazy {0} · ukończone", phase_n:"Faza {0}", no_plan:"Planu jeszcze nie ma. Pojawi się po klaryfikacji.",
+  live: {title:"Trwająca sesja", sub:"Co sesja robi w tej chwili. Sekrety są odfiltrowane; treść plików i wyniki narzędzi nie są pokazywane.", none:"Na tym projekcie nie działa żadna sesja. Uruchom Telesmę, a ta strona zacznie ją śledzić.", outside:"Praca poza planem", waiting:"Czeka na twoją odpowiedź", waiting_sub:"Sesja skończyła swoją turę i czeka na ciebie w terminalu.", running:"w toku", error:"błąd", stream:"Co się dzieje", you:"Ty", model:"Telesma", asked:"Ostatnia prośba", compact:"Rozmowa została skompaktowana", todos:"Lista zadań sesji", no_todos:"Sesja nie prowadzi teraz listy.", no_steps:"Jeszcze nic.", changed:"Niezacommitowane pliki", changed_n:"niezacommitowane pliki: {0}", clean:"Nic niezacommitowanego.", commits:"Ostatnie commity", more:"Widok na żywo", st_waiting:"Czeka na ciebie", st_tool:"Wykonuje: {0}", st_thinking:"Model pracuje", st_idle:"Bezczynna", ago_s:"{0} s temu", ago_m:"{0} min temu", ago_h:"{0} godz. temu", context:"kontekst {0}", tokens:"tokeny {0}", tools:"wywołania narzędzi {0} · błędy {1}", compactions:"kompakcje: {0}"},
+  feed: {task:"Zadanie ukończone", suite:"Pełne testy", change:"Zgłoszenie wprowadzone", decision:"Ustalenie", bugfix:"Naprawiony błąd", improve_ok:"Cykl improve {0} scalony", improve_no:"Cykl improve {0} odrzucony", release:"Wydana wersja", commit:"Commit", session:"Koniec sesji · {0} · zadania: {1} · {2} min"},
+  rel: {m_ok:"działa", m_broken:"nie działa", m_open:"niesprawdzony", f_kind:"Rodzaj", f_steps:"Kroki", f_expected:"Oczekiwany wynik", f_failure:"Sygnał błędu", f_reference:"Wzorzec", f_measured:"Wartość zmierzona", f_result:"Wynik", f_note:"Notatka testera", no_detail:"Plik podaje tylko linię wyniku.", unreleased:"Jeszcze niewydane", unreleased_sub:"zmiany od {1}: {0}", unreleased_first:"zmiany: {0}, bez żadnej wersji", what_changed:"Co się zmieniło", scenarios:"Scenariusze ręczne", sc_ok:"działa: {0}", sc_broken:"nie działa: {0}", sc_open:"niesprawdzone: {0}",
+    no_scenarios:"Ta wersja nie ma pliku scenariuszy.", counts:"commity: {0} · zadania: {1}", none:"Nie wydano jeszcze żadnej wersji. Telesma proponuje ją po zielonej fazie.", tasks_waiting:"Zadania ukończone od wydania"},
+  filter: {all:"Wszystkie", open:"Otwarte", done:"Ukończone", accepted:"Scalone", rejected:"Odrzucone"},
+  planv: {archived:"zarchiwizowana", rework:"poprawki", test:"test", human:"czeka na człowieka", pr:"PR #{0}", requires:"wymaga {0}", ac:"Kryteria akceptacji", none_open:"Wszystkie zadania są ukończone."},
+  todo: {backlog_done:"Backlog — zrobione",open_tasks:"Otwarte zadania", next_up:"pierwsze {0} z {1}", changes:"Zgłoszenia w kolejce", no_changes:"Kolejka jest pusta. Wrzuć plik do telesma/changes/, żeby zgłosić zmianę.", backlog:"Backlog", no_backlog:"Backlog jest pusty.", questions:"Otwarte pozycje klaryfikacji", promoted:"przeniesione do zgłoszeń"},
+  stats: {tasks:"Ukończone zadania", commits:"Commity", time:"Czas pracy", tokens:"Tokeny", lines:"Dodane linie", lines_sub:"usunięte: {0}", test_share:"Udział testów", test_share_sub:"w dodanych liniach",
+    per_day:"Zadania dziennie", by_phase:"Według fazy", by_model:"Według modelu", by_mode:"Według trybu", tries:"Próby na zadanie", tries_1:"za pierwszym razem", tries_2:"za drugim", tries_3:"za trzecim lub później",
+    runs:"Pełne przebiegi testów", problems:"Log problemów", no_usage:"Rejestr zużycia na tej maszynie jest pusty: tokeny i czas pojawią się po pierwszej sesji uruchomionej tutaj.", sessions:"Sesje", turns:"Kroki", output:"Wyjście", minutes_col:"Minuty", tasks_col:"Zadania", tokens_col:"Tokeny", model:"Model", mode_col:"Tryb", passing:"zielonych", no_problems:"Brak wpisów."},
+  sess: {from:"Start", to:"Koniec", mode:"Tryb", minutes:"Min", tasks:"Zadania", tokens:"Tokeny", model:"Model", tools:"Wywołania narzędzi", errors:"błędy: {0}", live:"trwa", none:"Na tej maszynie nie ma zapisanej sesji tego rodzaju.",
+    journal_bugfix:"Naprawy błędów", journal_review:"Przeglądy kodu", journal_talk:"Ustalenia z rozmów", journal_artifacts:"Ekrany i nagrania", talks:"Rozmowy", no_entries:"Brak wpisów.", screens:"Ekrany", flows:"Przepływy", history:"Historia zadań", limited:"Transkrypty żyją na tej maszynie około 30 dni; starsze sesje zachowują tylko liczniki."},
+  imp: {off:"Tryb improve nie ma w tym projekcie celów. Uruchom tryb 5, żeby ustalić je z Telesmą.", goals:"Cele", now:"teraz", target:"cel {0}", higher:"im więcej, tym lepiej", lower:"im mniej, tym lepiej", reached:"osiągnięty", set_aside:"odstawiony", retired:"nie jest już celem", started_at:"start {0}", gain:"minimalny zysk {0}",
+    merged_n:"scalone: {0}", rejected_n:"odrzucone: {0}", cycles:"Cykle", cycle:"Cykl {0}", hypothesis:"Hipoteza", scope:"Zakres", conclusion:"Wniosek", measurements:"Pomiary", made_by:"Wykonał", code:"Kod", again:"Ponowiono, bo",
+    pending:"Trwa cykl {0} · cel {1}", interrupted:"Cykl {0} przerwany · cel {1}", changes:"Zmiany celów", notes:"Notatki dla cykli", no_cycles:"Nie było jeszcze żadnego cyklu.", accepted:"scalony", rejected:"odrzucony"},
+  q: {open_map:"Otwórz mapę powierzchni ataku", off:"Kontrole jakości są w tym projekcie wyłączone (## Checks → Enabled: no).", checks:"Kontrole", when:"Kiedy", check:"Kontrola", runs:"Przebiegi", last:"Ostatni przebieg", result:"Wynik", findings:"Ostatnie ustalenia", no_findings:"Brak zapisanych ustaleń.", exceptions:"Wyjątki", security:"Powierzchnia ataku", routes:"Trasy", public:"Publiczne", unknown:"Nierozstrzygnięte", roles:"Role", outbound:"Hosty wychodzące",
+    judge:"Sędzia uprawnień", judge_sub:"Decyzje na tej maszynie, same liczniki", no_map:"Ten projekt nie ma mapy powierzchni ataku.", blocked_n:"zablokowane: {0}", warned_n:"ostrzeżenia: {0}"},
+  dec: {clean:"czysto", warn:"ostrzeżenie", block:"blokuje", exception:"wyjątek", error:"błąd"},
+  chg: {sub:"O co prosiłeś przez telesma/changes/ i co się z tym stało.", queue:"W kolejce", taken:"Wprowadzone do planu", t_queue:"w kolejce", t_taken:"wprowadzone", t_tasks:"Otwarte zadania", t_open:"do zrobienia", t_open_sub:"ze zgłoszeń już wprowadzonych", queue_sub:"Telesma weźmie je przy następnym starcie", by_kind:"błędy: {0} · korekty: {1} · rozwój: {2}",
+    none_taken:"Nie wprowadzono jeszcze żadnego zgłoszenia.", all:"Wszystkie", critical:"krytyczne", withdrawn:"wycofane", done:"zrobione", in_progress:"zadania {0} z {1}", applied:"w planie", affects:"Dotyczy", source:"Źródło błędu", detected:"Wykryte przez", modified:"Zmienione zadania", rework:"Faza poprawek", tasks:"Zadania z tego zgłoszenia", request:"Treść zgłoszenia", no_text:"Pliku zgłoszenia nie ma w telesma/changes/processed/.", unknown:"bez rodzaju"},
+  scn: {sub:"Wszystkie scenariusze testowe projektu: ręczne z każdej wersji wraz z wynikami, przepływy pokryte testami automatycznymi i te, których brak zauważyli testerzy.",
+    manual:"Scenariusze ręczne", f_all:"wszystkie", none_manual:"Żadna wersja nie ma jeszcze pliku scenariuszy.", none_match:"Nie ma scenariusza z takim wynikiem.",
+    flows:"Przepływy automatyczne (end-to-end)", flows_sub:"Jeden krok w telesma/spec/APP_FLOW.md to jeden test end-to-end.", no_flows:"Projekt nie ma pliku APP_FLOW.md, więc przepływów automatycznych tu nie widać.", step:"Krok {0}",
+    proposed:"Opisane przez testerów", no_proposed:"Z tej strony nie opisano jeszcze żadnego scenariusza.", waiting:"w kolejce", taken:"wprowadzony", withdrawn:"wycofany",
+    add:"Brakujący scenariusz", add_sub:"Opisz ścieżkę, której nikt jeszcze nie testuje. Trafi do kolejki Telesmy jako zgłoszenie zmiany; sesja pokryje ją testem end-to-end albo — gdy nie da się jej zautomatyzować — dopisze do scenariuszy ręcznych.",
+    add_off:"Żeby opisać tu brakujący scenariusz, uruchom widok z --write.",
+    title:"Co sprawdzamy — jedno zdanie", area:"Obszar (ekran albo funkcja, opcjonalnie)", steps:"Kroki — po jednym w wierszu, tak jak wykonuje je człowiek", expected:"Oczekiwany wynik — po czym poznać, że działa",
+    send:"Wyślij do Telesmy", need:"Wypełnij tytuł, co najmniej jeden krok i oczekiwany wynik.", sent:"Utworzono zgłoszenie —"},
+  wr: {your_result:"Twój wynik", note_ph:"Co było widać (wymagane przy „nie działa”)", report:"Zgłoś jako błąd", reported:"Zgłoszone jako zmiana", tester:"Testował(a)", commit:"Zapisz wyniki w git", commit_wait:"Trwa sesja — zapisz wyniki, gdy się skończy.", dirty:"Wyniki nie są jeszcze zacommitowane.", saved:"Zapisano w pliku scenariuszy.", need_note:"Napisz jednym zdaniem, co było widać.", bug_done:"Utworzono zgłoszenie —", commit_done:"Zacommitowano —", e_failed:"Nie zapisano.", e_offline:"Serwer nie odpowiedział."},
+  grp: {now:"Teraz", work:"Praca", know:"Wiedza", measure:"Pomiary"},
+  archived:"z archiwum", close:"Zamknij", units_kb:"{0} KB", units_mb:"{0} MB",
+  docs: {sub:"Dokumenty projektu tak, jak leżą na dysku: README, docs/, specyfikacja, kontekst i archiwa Telesmy.", toc:"Spis treści", empty:"Plik jest pusty.", none:"W tym projekcie nie ma jeszcze żadnego dokumentu Markdown.", g_project:"Projekt", g_docs:"Dokumentacja", g_state:"Kontekst Telesmy", g_spec:"Specyfikacja", g_archive:"Archiwa"},
+  dec_v: {sub:"Co ustalono i czego się nauczono: ustalenia z rozmów, decyzje, które nadal obowiązują, znane problemy, naprawy i przeglądy.", pinned:"przypięte", t_journal:"Ustalenia", t_key:"Kluczowe decyzje", t_known:"Znane problemy", t_log:"Dziennik problemów", t_bugfixes:"Naprawy błędów", t_reviews:"Przeglądy", key_sub:"Tabela, którą Telesma czyta przy każdym starcie (PROJECT_CONTEXT.md), razem ze starszymi wierszami z archiwum.", known_sub:"Pułapki z rozwiązaniami, które Telesma trzyma dla kolejnych sesji.", log_sub:"Każdy problem napotkany w trakcie pracy, razem z archiwum."},
+  spec: {sub:"Z czego projekt powstał: specyfikacja i to, co ustalono podczas klaryfikacji.", no_docs:"W telesma/spec/ nie ma żadnego pliku.", entries:"Pytania, założenia i sprzeczności", no_entries:"Klaryfikacja nie dała jeszcze żadnych wpisów.", q:"Pytania", a:"Założenia", s:"Sprzeczności", open:"otwarte"},
+  cfg: {sub:"Tylko do odczytu. Żeby zmienić ustawienie, edytuj", none:"Konfiguracji jeszcze nie ma."},
+  cm: {title:"Commity", more:"i jeszcze {0} plików", no_files:"Bez listy plików (merge)."},
+  tcard: {done:"zrobione", open:"otwarte", now:"w toku", gone:"Tego zadania nie ma już w planie.", ac:"Kryteria akceptacji", requires:"Wymaga", needed_by:"Potrzebne dla", history:"Historia", tries:"próby: {0}", minutes:"{0} min", commits:"Commity", from_change:"Powstało ze zgłoszenia", bugs:"Błędy, których źródłem jest to zadanie", problems:"Problemy", decisions:"Ustalenia, które o nim mówią"},
+  find: {open:"Szukaj", placeholder:"Szukaj w całym projekcie…", hint:"Wpisz słowo, numer zadania, wersję albo nazwę pliku. Każde słowo musi wystąpić; frazę ujmij w cudzysłów.", none:"Nic nie znaleziono.", more:"pierwsze {0} z {1} — zawęź przyciskiem powyżej", t_all:"Wszystko", t_task:"Zadania", t_change:"Zgłoszenia", t_decision:"Decyzje", t_problem:"Problemy", t_release:"Wersje", t_question:"Klaryfikacja", t_backlog:"Backlog", t_improve:"Improve", t_commit:"Commity", t_doc:"Dokumenty"},
+  kind: {bug:"błąd", correction:"korekta", feature:"rozwój", question:"pytanie", operations:"operacje"},
+  generated:"Odczytano {0}", read_only:"Widok tylko do odczytu. Nic tutaj nie zmienia projektu.",
+  units: {k:" tys.", m:" mln", b:" mld"}
+}};
+const NAV = [["now",["dashboard","live","attention"]],["work",["plan","changes","todo","releases","scenarios"]],["know",["decisions","docs","spec","config"]],["measure",["stats","sessions","improve","quality"]]];
+const VIEWS = NAV.flatMap(g=>g[1]);
+let S = null, lang = "en", connected = false, lastEvent = 0;
+const ui = {drafts:{}, stale:false, task:null, scrollTo:null, pending:false, decTab:"journal", decKind:"all", qType:"all", chgKind:"all", planFilter:"all", sessMode:"all", cycleFilter:"all", open:new Set()};
+
+// --- helpers -------------------------------------------------------------------------------
+function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){ return null; } }
+function T(path, ...args){
+  let v = path.split(".").reduce((o,k)=> o==null ? o : o[k], I18N[lang]);
+  if(v==null) v = path.split(".").reduce((o,k)=> o==null ? o : o[k], I18N.en);
+  if(v==null) return path;
+  if(args.length===1 && args[0] && typeof args[0]==="object") return v.replace(/\{(\w+)\}/g, (m,k)=> args[0][k]!=null ? args[0][k] : "");
+  return v.replace(/\{(\d)\}/g, (m,i)=> args[i]!=null ? args[i] : "");
+}
+function tx(prefix, key, ...args){ return T(prefix + key, ...args); }
+function esc(s){ return String(s==null ? "" : s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function md(s){ return esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"); }
+function n(x){ return x==null ? "–" : new Intl.NumberFormat(lang).format(x); }
+function big(x){
+  if(x==null) return "–"; const u = I18N[lang].units, f = v=> new Intl.NumberFormat(lang,{maximumFractionDigits:1}).format(v);
+  if(x>=1e9) return f(x/1e9)+u.b; if(x>=1e6) return f(x/1e6)+u.m; if(x>=1e4) return f(x/1e3)+u.k; return n(x);
+}
+function g6(x){ return x==null ? "?" : new Intl.NumberFormat(lang,{maximumSignificantDigits:6}).format(x); }
+function pct(a,b){ return b ? Math.round(100*a/b) : 0; }
+function day(s){
+  if(!s) return ""; const d = new Date(s.slice(0,10)+"T12:00:00"); if(isNaN(d)) return s;
+  return new Intl.DateTimeFormat(lang,{day:"numeric",month:"short"}).format(d) + (s.length>10 ? " "+s.slice(11,16) : "");
+}
+function modeName(m){ const k = String(m||"?"); return I18N[lang].mode[k] || I18N.en.mode[k] || k; }
+function kindName(k){ const key = String(k||"").trim().toLowerCase(); return I18N[lang].kind[key] || k; }
+function decision(d){
+  const k = /^block/.test(d) ? "block" : /^warn/.test(d) ? "warn" : /^clean/.test(d) ? "clean" : /^exception|^waiv|^inherit/.test(d) ? "exception" : /^err/.test(d) ? "error" : "";
+  const cls = {block:"bad", warn:"warn", clean:"good", error:"bad"}[k] || "";
+  return `<span class="tag ${cls}">${esc(k ? T("dec."+k) : d)}</span>`;
+}
+function bar(a,b,cls){ return `<div class="bar" role="img" aria-label="${pct(a,b)}%"><i class="${cls||""}" style="width:${pct(a,b)}%"></i></div>`; }
+function tile(label, value, unit, sub){ return `<div class="card tile"><h2 class="eyebrow">${esc(label)}</h2><p class="big num">${value} <small>${esc(unit||"")}</small></p><p class="small muted">${sub||""}</p></div>`; }
+function chips(group, current, options){ return `<div class="chips">${options.map(([k,l])=>`<button type="button" class="chip" data-set="${group}" data-val="${esc(k)}" aria-pressed="${k===current}">${esc(l)}</button>`).join("")}</div>`; }
+function det(key, summary, body){ return `<details data-key="${esc(key)}"${ui.open.has(key)?" open":""}><summary>${summary}</summary><div class="detail">${body}</div></details>`; }
+function kv(pairs){ const rows = pairs.filter(p=>p[1]); return rows.length ? `<dl class="kv">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : ""; }
+function empty(text){ return `<p class="empty">${esc(text)}</p>`; }
+function card(title, body, link){ return `<section class="card"><div class="card-head"><h2 class="sec">${esc(title)}</h2>${link||""}</div>${body}</section>`; }
+function go(view, label){ return `<a class="small" href="#${view}">${esc(label)} →</a>`; }
+
+// --- charts (inline SVG, one scale each) ---------------------------------------------------
+function bars(points, w=640, h=150){
+  if(!points.length) return "";
+  const max = Math.max(1, ...points.map(p=>p.v)), pad = 22, bw = Math.min(56, (w - 8) / points.length);
+  const cols = points.map((p,i)=>{
+    const bh = Math.round((h - pad - 14) * p.v / max), x = 4 + i*bw, y = h - pad - bh;
+    return `<rect x="${(x+bw*0.15).toFixed(1)}" y="${y}" width="${Math.max(2,bw*0.7).toFixed(1)}" height="${Math.max(bh, p.v?2:0)}" rx="2" fill="var(--accent)"><title>${esc(p.label)}: ${p.v}</title></rect>`;
+  }).join("");
+  const ticks = [0, points.length-1].filter((v,i,a)=>a.indexOf(v)===i).map(i=>`<text x="${(4+i*bw+bw/2).toFixed(1)}" y="${h-6}" text-anchor="${i?'end':'start'}">${esc(points[i].label)}</text>`).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(T('stats.per_day'))}"><line x1="0" x2="${w}" y1="${h-pad}" y2="${h-pad}" stroke="var(--line)"/><text x="4" y="11">${n(max)}</text>${cols}${ticks}</svg>`;
+}
+function goalChart(g, w=520, h=120){
+  const pts = g.series.filter(p=>p.value!=null); if(pts.length<1) return "";
+  const vals = pts.map(p=>p.value).concat(pts.filter(p=>p.tried!=null).map(p=>p.tried), g.target!=null ? [g.target] : []);
+  let lo = Math.min(...vals), hi = Math.max(...vals); if(hi===lo){ hi += 1; lo -= 1; }
+  const padL = 8, padR = 56, padT = 12, padB = 20, X = i=> padL + (pts.length>1 ? i*(w-padL-padR)/(pts.length-1) : (w-padL-padR)/2), Y = v=> padT + (hi-v)*(h-padT-padB)/(hi-lo);
+  const line = pts.map((p,i)=>`${i?'L':'M'}${X(i).toFixed(1)} ${Y(p.value).toFixed(1)}`).join(" ");
+  const dots = pts.map((p,i)=>{
+    const tried = p.tried!=null && p.verdict==="rejected" && p.chosen ? `<circle cx="${X(i).toFixed(1)}" cy="${Y(p.tried).toFixed(1)}" r="3.5" fill="var(--card)" stroke="var(--bad)" stroke-width="1.5"><title>${esc(T('imp.cycle',p.cycle))}: ${g6(p.tried)} (${esc(T('imp.rejected'))})</title></circle>` : "";
+    return tried + `<circle cx="${X(i).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="${i===pts.length-1?4:2.5}" fill="var(--accent)"><title>${esc(T('imp.cycle',p.cycle))}: ${g6(p.value)}</title></circle>`;
+  }).join("");
+  const target = g.target!=null ? `<line x1="${padL}" x2="${w-padR+8}" y1="${Y(g.target).toFixed(1)}" y2="${Y(g.target).toFixed(1)}" stroke="var(--good)" stroke-dasharray="4 4"/><text x="${w-padR+12}" y="${(Y(g.target)+4).toFixed(1)}">${g6(g.target)}</text>` : "";
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(g.name)}">${target}<path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>${dots}<text x="${padL}" y="${h-5}">${esc(T('imp.cycle',pts[0].cycle))}</text><text x="${w-padR}" y="${h-5}" text-anchor="end">${esc(T('imp.cycle',pts[pts.length-1].cycle))}</text></svg>`;
+}
+
+// --- pieces shared by views ----------------------------------------------------------------
+function attText(a){
+  const key = a.kind==="release_ready" && !a.since ? "release_first" : a.kind;
+  return T("att."+key, a);
+}
+function attItem(a, full){
+  const hint = I18N[lang].att_hint[a.kind] || I18N.en.att_hint[a.kind] || "";
+  let body = "";
+  if(a.text) body += full ? `<div class="muted">${rich(a.text)}</div>` : `<p class="muted pre">${md(a.text.slice(0,220) + (a.text.length>220?"…":""))}</p>`;
+  if(hint) body += `<p class="muted">${esc(hint)}</p>`;
+  if(full && a.items) body += `<ul class="stack tight small muted">${a.items.map(i=>`<li>${md(i)}</li>`).join("")}</ul>`;
+  return `<div class="item"><span class="mark ${a.level}" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p style="font-weight:600">${esc(attText(a))}</p>${body}</div></div>`;
+}
+function feedText(e){
+  if(e.kind==="improve") return `<strong>${esc(T(e.ok?"feed.improve_ok":"feed.improve_no", e.extra))}</strong> · ${md(e.text)}`;
+  if(e.kind==="session"){ const [tasks, mins] = (e.extra||"0|0").split("|"); return esc(T("feed.session", T("mode_of", modeName(e.text)), tasks, mins)); }
+  const extra = e.kind==="change" || e.kind==="decision" ? (e.extra ? ` <span class="tag">${esc(kindName(e.extra))}</span>` : "") : (e.extra ? ` <span class="muted">· ${esc(e.extra)}</span>` : "");
+  return `<strong>${esc(T("feed."+e.kind))}</strong> · ${md(e.text)}${extra}`;
+}
+function clock(ts){ return (ts||"").slice(11); }
+function ago(sec){ return sec==null ? "" : sec<60 ? T("live.ago_s", sec) : sec<3600 ? T("live.ago_m", Math.round(sec/60)) : T("live.ago_h", Math.round(sec/3600)); }
+function liveHead(){
+  const st = S.status, a = st.activity;
+  if(st.now) return md(st.now.task);
+  if(!a) return esc(T("live.outside"));
+  return esc(a.state==="waiting" ? T("live.waiting") : a.title || T("live.outside"));
+}
+function liveState(){
+  const a = S.status.activity;
+  if(!a) return "";
+  const cls = a.state==="waiting" ? "warn" : "accent";
+  const text = a.state==="waiting" ? T("live.st_waiting") : a.state==="tool" ? T("live.st_tool", a.running_tools.join(", ")) : a.state==="thinking" ? T("live.st_thinking") : T("live.st_idle");
+  return `<div class="pill" style="width:fit-content"><span class="dot ${cls}${a.state!=="waiting"?" pulse":""}" aria-hidden="true"></span>${esc(text)}${a.idle_seconds!=null?` · <span class="muted">${esc(ago(a.idle_seconds))}</span>`:""}</div>`;
+}
+function stepRow(s, full){
+  const dot = s.state==="error" ? "bad" : s.state==="running" ? "accent pulse" : "good";
+  const tags = (s.state==="running"?` <span class="tag accent">${esc(T("live.running"))}</span>`:s.state==="error"?` <span class="tag bad">${esc(T("live.error"))}</span>`:"") + (s.seconds>=5?` <span class="muted small num">${n(s.seconds)} s</span>`:"");
+  const more = full ? (s.detail && s.detail!==s.target ? `<p class="small mono muted pre clamp">${esc(s.detail)}</p>` : "") + (s.error ? `<p class="small pre" style="color:var(--bad-ink)">${esc(s.error)}</p>` : "") : "";
+  return `<div class="item"><span class="num small muted" style="flex:none;width:58px">${esc(clock(s.ts))}</span><span class="dot ${dot}" style="margin-top:6px;flex:none" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p style="overflow-wrap:anywhere"><span class="mono">${esc(s.tool)}</span>${s.target?` · ${esc(s.target)}`:""}${tags}</p>${more}</div></div>`;
+}
+function eventRow(e){
+  if(e.kind==="tool") return stepRow(e, true);
+  const time = `<span class="num small muted" style="flex:none;width:58px">${esc(clock(e.ts))}</span>`;
+  if(e.kind==="compact") return `<div class="item">${time}<span class="dot warn" style="margin-top:6px;flex:none" aria-hidden="true"></span><p class="muted">${esc(T("live.compact"))}</p></div>`;
+  const who = e.kind==="prompt" ? T("live.you") : T("live.model");
+  return `<div class="item">${time}<span class="dot ${e.kind==="prompt"?"warn":""}" style="margin-top:6px;flex:none" aria-hidden="true"></span><div class="bubble ${e.kind}" style="min-width:0"><p class="eyebrow">${esc(who)}</p>${rich(e.text)}</div></div>`;
+}
+function liveSteps(limit){
+  const a = S.status.activity;
+  if(!a) return "";
+  const said = a.events.find(e=>e.kind==="say");
+  return `<div style="margin-top:12px">${liveState()}</div>` + (said ? `<div class="small clampbox" style="margin-top:10px">${rich(said.text)}</div>` : "") +
+    (a.steps.length ? `<div class="stack tight" style="margin-top:12px">${a.steps.slice(0,limit).map(s=>stepRow(s,false)).join("")}</div>` : "") +
+    `<p class="small" style="margin-top:10px">${a.changed.length ? `<span class="muted">${esc(T("live.changed_n", a.changed.length))} · </span>` : ""}${go("live", T("live.more"))}</p>`;
+}
+function viewLive(){
+  const st = S.status, a = st.activity, cs = (S.commits||[]).slice(0,8);
+  const commits = cs.length ? `<div class="stack tight">${cs.map(c=>`<p class="small"><span class="num muted">${esc(day(c.ts))}</span> · <span class="mono">${esc(c.hash)}</span> · ${md(c.subject)}</p>`).join("")}</div>` : empty(T("sess.no_entries"));
+  if(!st.running || !a){
+    return header(T("nav.live"), esc(T("live.sub"))) + card(T("now"), `<p class="lead">${esc(T("state."+st.state))}</p><p class="muted">${esc(T("live.none"))}</p>${st.last_task?`<p class="small muted">${esc(T("last_task"))}: ${md(st.last_task)}</p>`:""}`) + card(T("live.commits"), commits);
+  }
+  const live = S.usage.sessions.find(x=>x.live);
+  const chips = [T("mode_of", modeName(st.mode||"1")), st.session_started ? T("session_since", day(st.session_started)) : "", a.model, a.context ? T("live.context", big(a.context)) : "",
+    live ? T("live.tokens", big(live.tokens.total)) : "", live ? T("live.tools", n(live.tool_calls), n(live.tool_errors||0)) : "", live && live.compactions ? T("live.compactions", live.compactions) : "",
+    st.tasks_this_session!=null ? T("tasks_in_session", st.tasks_this_session) : ""].filter(Boolean).map(x=>`<span class="tag">${esc(x)}</span>`).join("");
+  let nowBits = "";
+  if(st.now){
+    const at = st.now.max_attempts ? T("attempt", st.now.attempt, st.now.max_attempts) : T("attempt_n", st.now.attempt);
+    nowBits = `<p class="muted">${esc([st.now.phase ? `${T("phase_n", st.now.phase)} ${st.now.phase_title}` : "", at, st.now.since ? T("since", day(st.now.since)) : ""].filter(Boolean).join(" · "))}</p>`;
+  }
+  const ask = a.events.find(e=>e.kind==="prompt");
+  const top = `<section class="card"><h2 class="eyebrow">${esc(T("now"))}</h2><div class="stack tight"><p class="lead">${liveHead()}</p>${nowBits}</div><div style="margin-top:12px">${liveState()}</div><div class="chips">${chips}</div>${ask?`<p class="eyebrow" style="margin-top:16px">${esc(T("live.asked"))}</p><div class="clampbox">${rich(ask.text)}</div>`:""}</section>`;
+  const mark = t=> t.status==="completed" ? "good" : t.status==="in_progress" ? "accent pulse" : "";
+  const todos = a.todos.length ? `<div class="stack tight">${a.todos.map(t=>`<div class="item"><span class="dot ${mark(t)}" style="margin-top:6px;flex:none" aria-hidden="true"></span><p class="${t.status==="completed"?"muted":""}" style="min-width:0">${md(t.text)}</p></div>`).join("")}</div>` : empty(T("live.no_todos"));
+  const changed = a.changed.length ? `<div class="stack tight">${a.changed.slice(0,40).map(c=>`<p class="small"><span class="mono muted" style="display:inline-block;width:28px">${esc(c.code)}</span><code>${esc(c.path)}</code></p>`).join("")}</div>` : empty(T("live.clean"));
+  const stream = a.events.length ? `<div class="stack">${a.events.map(eventRow).join("")}</div>` : empty(T("live.no_steps"));
+  return header(T("nav.live"), esc(T("live.sub"))) + top +
+    `<section class="grid" style="grid-template-columns:minmax(0,2fr) minmax(280px,1fr);align-items:start">${card(T("live.stream"), stream)}<div class="stack" style="gap:20px">${card(T("live.todos"), todos)}${card(`${T("live.changed")} · ${a.changed.length}`, changed)}${card(T("live.commits"), commits)}</div></section>`;
+}
+function feedList(items){
+  if(!items.length) return empty(T("sess.no_entries"));
+  const dot = e=> !e.ok ? "bad" : e.kind==="task"||e.kind==="suite"||e.kind==="release" ? "good" : e.kind==="improve" ? "accent" : "";
+  return `<ul class="feed">${items.map(e=>`<li><span class="when num">${esc(day(e.ts))}</span><span class="dot ${dot(e)}" aria-hidden="true"></span><span class="what">${feedText(e)}</span></li>`).join("")}</ul>`;
+}
+function phaseRows(limit){
+  const ph = S.plan.phases; if(!ph.length) return empty(T("no_plan"));
+  let rows = ph.map(p=>({name:`${T("phase_n",p.id)} · ${p.title}`, done:p.done, total:p.total, cur:p.done<p.total}));
+  if(limit && rows.length>limit){
+    const firstOpen = rows.findIndex(r=>r.cur), cutAt = firstOpen<0 ? rows.length-limit+1 : Math.max(0, Math.min(firstOpen-1, rows.length-limit+1));
+    if(cutAt>1){
+      const head = rows.slice(0,cutAt), ids = ph.slice(0,cutAt);
+      rows = [{name:T("phases_done", ids[0].id+"–"+ids[ids.length-1].id), done:head.reduce((s,r)=>s+r.done,0), total:head.reduce((s,r)=>s+r.total,0), cur:false}].concat(rows.slice(cutAt, cutAt+limit-1));
+    } else rows = rows.slice(0, limit);
+  }
+  const firstCur = rows.findIndex(r=>r.cur);
+  return `<div class="stack">${rows.map((r,i)=>`<div class="stack tight"><div class="row"><span style="font-weight:${i===firstCur?600:400};min-width:0;overflow-wrap:anywhere">${md(r.name)}</span><span class="num muted small">${r.done} / ${r.total}</span></div>${bar(r.done,r.total, r.done===r.total&&r.total?"good":"")}</div>`).join("")}</div>`;
+}
+function statePill(){
+  const st = S.status, cls = {working:"good", done:"good", blocked:"bad", waiting:"warn", clarify:"warn"}[st.state] || "";
+  const dot = {working:"good", done:"good", blocked:"bad", waiting:"warn", clarify:"warn"}[st.state] || "";
+  const mode = st.running && st.mode ? " · " + T("mode_of", modeName(st.mode)) : "";
+  return `<div class="pill ${cls}"><span class="dot ${dot}" aria-hidden="true"></span><span>${esc(T("state."+st.state) + mode)}</span></div>`;
+}
+function header(title, sub){
+  return `<header class="top"><div class="stack tight"><h1>${esc(title)}</h1>${sub?`<p class="muted">${sub}</p>`:""}</div>${statePill()}</header>`;
+}
+function versionLine(){
+  const r = S.releases[0];
+  if(!r) return `${esc(T("no_version"))} · ${esc(T("commits_total", n(S.git.commits)))}`;
+  return `${T("version_line", `<span class="mono" style="color:var(--ink)">${esc(r.tag)}</span>`, esc(day(r.date)))} · ${esc(T("changes_since", n(S.unreleased.commits)))}`;
+}
+
+// --- views ---------------------------------------------------------------------------------
+const V = {};
+V.live = viewLive;
+V.dashboard = ()=>{
+  const st = S.status, plan = S.plan, tests = S.tests, u = S.usage, imp = S.improve;
+  let now;
+  if(st.now){
+    const a = st.now.max_attempts ? T("attempt", st.now.attempt, st.now.max_attempts) : T("attempt_n", st.now.attempt);
+    const bits = [st.now.phase ? `${T("phase_n", st.now.phase)} ${st.now.phase_title}` : "", a, st.now.since ? T("since", day(st.now.since)) : "", st.now.refusals ? T("refusals", st.now.refusals) : "", st.now.committed ? T("committed") : ""].filter(Boolean);
+    now = `<div class="stack tight"><p class="lead">${md(st.now.task)}</p><p class="muted">${esc(bits.join(" · "))}</p></div>`;
+  } else {
+    const msg = st.running ? T("now_between") : st.state==="blocked" ? T("state.blocked") : T("now_idle");
+    const act0 = st.activity, head = st.running ? liveHead() : esc(T("state."+st.state));
+    now = `<div class="stack tight"><p class="lead">${head}</p><p class="muted">${esc(st.running && act0 && act0.waiting_input ? T("live.waiting_sub") : msg)}</p>${st.last_task ? `<p class="muted small">${esc(T("last_task"))}: ${md(st.last_task)}</p>` : ""}</div>`;
+  }
+  const extra = [];
+  if(st.running && st.session_started) extra.push(`<span class="tag">${esc(T("session_since", day(st.session_started)))}</span>`);
+  if(st.running && st.tasks_this_session!=null) extra.push(`<span class="tag">${esc(T("tasks_in_session", st.tasks_this_session))}</span>`);
+  if(imp.pending && st.running) extra.push(`<span class="tag accent">${esc(T("improve_cycle", imp.pending.cycle, imp.pending.goal))}</span>`);
+  const att = S.attention, urgent = att.filter(a=>a.level!=="info").length;
+  const attCard = `<section class="card"><div class="card-head"><h2 class="eyebrow">${esc(T("attention"))}</h2>${att.length?`<span class="count num${att.some(a=>a.level==="stop")?" stop":""}">${att.length}</span>`:""}</div>${att.length ? `<div class="stack">${att.slice(0,3).map(a=>attItem(a,false)).join("")}</div>${att.length>3?go("attention", T("nav.attention")):""}` : empty(T("nothing_waits"))}</section>`;
+  const left = plan.total - plan.done, openPhases = plan.phases.filter(p=>p.done<p.total).length;
+  const mins = u.minutes, work = mins>=120 ? [n(Math.round(mins/60)), T("tiles.hours")] : [n(mins), T("tiles.minutes")];
+  const tiles = [
+    tile(T("tiles.plan"), n(plan.done), T("tiles.of_tasks", n(plan.total)), esc(left ? T("tiles.left", pct(plan.done,plan.total), n(left), openPhases) : plan.total ? T("tiles.all_done") : "")),
+    tile(T("tiles.tests"), n(tests.pass), T("tiles.green"), esc(tests.last_run ? T("tiles.last_run", day(tests.last_run)) + (tests.fail ? " · "+T("tiles.red_n", tests.fail) : "") : T("tiles.no_runs"))),
+    tile(T("tiles.work"), work[0], work[1], esc(T("tiles.work_sub", big(u.tokens.total), n(S.git.commits)))),
+    tile(T("tiles.decide"), n(S.todo.changes.length + S.todo.backlog.filter(b=>!b.done).length), T("tiles.items"), esc(T("tiles.decide_sub", S.todo.changes.length, S.todo.backlog.filter(b=>!b.done).length)))
+  ].join("");
+  const rel = S.releases.slice(0,3).map(r=>{
+    const what = r.scenarios && r.scenarios.changes.length ? r.scenarios.changes.slice(0,2).join(" · ") : r.message;
+    return `<div class="item"><span class="mono" style="flex:none;width:68px;font-weight:500">${esc(r.tag)}</span><div class="stack tight" style="min-width:0"><p>${md(what)}</p><p class="small muted num">${esc(day(r.date))} · ${esc(T("rel.counts", r.commits, r.tasks))}</p></div></div>`;
+  }).join("") || empty(T("rel.none"));
+  const goals = imp.goals.filter(g=>g.active).slice(0,3).map(g=>goalRow(g)).join("") || empty(T("imp.off"));
+  return header(S.project.name, versionLine()) +
+    `<section class="grid"><section class="card"><h2 class="eyebrow">${esc(T("now"))}</h2>${now}${extra.length?`<div class="chips">${extra.join("")}</div>`:""}${st.running ? liveSteps(4) : ""}</section>${attCard}</section>` +
+    `<section class="grid tiles">${tiles}</section>` +
+    `<section class="grid">${card(T("plan"), phaseRows(6), go("plan", T("whole_plan")))}${card(T("activity"), feedList(S.feed.slice(0,7)), go("sessions", T("all_sessions")))}</section>` +
+    `<section class="grid">${card(T("versions"), `<div class="stack">${rel}</div>`, go("releases", T("release_history")))}${card(T("nav.improve"), `<div class="stack">${goals}</div>`, imp.enabled ? go("improve", T("cycles_link")) : "")}</section>` +
+    `<p class="small muted">${esc(T("read_only"))} ${esc(T("generated", S.generated))}</p>`;
+};
+function goalProgress(g){
+  if(g.value==null || g.target==null) return 0; if(g.reached) return 100;
+  const first = g.first==null ? g.value : g.first, span = Math.abs(g.target-first); if(!span) return 0;
+  return Math.max(0, Math.min(100, Math.round(100*Math.abs(g.value-first)/span * (Math.sign(g.target-first)===Math.sign(g.value-first)||g.value===first ? 1 : 0))));
+}
+function goalRow(g){
+  const state = g.reached ? `<span class="tag good">${esc(T("imp.reached"))}</span>` : g.set_aside ? `<span class="tag warn">${esc(T("imp.set_aside"))}</span>` : "";
+  return `<div class="stack tight"><div class="row"><span style="font-weight:500">${esc(g.name)} ${state}</span><span class="num small muted"><strong style="color:var(--ink)">${g6(g.value)}</strong> → ${esc(T("imp.target", g6(g.target)))}</span></div><div class="bar"><i class="${g.reached?"good":""}" style="width:${goalProgress(g)}%"></i></div><p class="small muted">${esc(T("imp.merged_n", g.accepted))} · ${esc(T("imp.rejected_n", g.rejected))}</p></div>`;
+}
+V.attention = ()=>{
+  const att = S.attention;
+  return header(T("attention")) + (att.length ? `<section class="card"><div class="stack">${att.map(a=>attItem(a,true)).join("")}</div></section>` : `<section class="card">${empty(T("nothing_waits"))}</section>`);
+};
+function scMark(m){ return `<span class="tag ${m==="ok"?"good":m==="broken"?"bad":"warn"}">${esc(m==="ok" ? T("rel.m_ok") : m==="broken" ? T("rel.m_broken") : T("rel.m_open"))}</span>`; }
+function draft(key, fallback){ return ui.drafts[key]!==undefined ? ui.drafts[key] : (fallback||""); }
+function scControls(tag, s, x){
+  if(!S.write || !x.id) return "";
+  const k = `note:${tag}:${x.id}`, btn = (m, cls)=>`<button type="button" class="chip ${x.mark===m ? cls : ""}" data-act="scenario" data-tag="${esc(tag)}" data-id="${esc(x.id)}" data-mark="${m}" data-was="${esc(x.mark)}" aria-pressed="${x.mark===m}">${esc(m==="ok" ? T("rel.m_ok") : m==="broken" ? T("rel.m_broken") : T("rel.m_open"))}</button>`;
+  const reported = (s.reported||[]).includes(x.id);
+  const bug = x.mark!=="broken" ? "" : reported ? `<a class="ext small" href="#changes">${esc(T("wr.reported"))} →</a>` : `<button type="button" class="chip" data-act="bug" data-tag="${esc(tag)}" data-id="${esc(x.id)}">${esc(T("wr.report"))}</button>`;
+  return `<div class="write"><p class="eyebrow">${esc(T("wr.your_result"))}</p><textarea rows="2" data-draft="${esc(k)}" placeholder="${esc(T("wr.note_ph"))}" aria-label="${esc(T("rel.f_note"))}">${esc(draft(k, x.note))}</textarea><div class="chips">${btn("ok","on-good")}${btn("broken","on-bad")}${btn("open","")}${bug}</div></div>`;
+}
+function scHeader(tag, s){
+  if(!S.write) return "";
+  const run = S.status.running;
+  const commit = s.dirty ? `<button type="button" class="chip" data-act="commit" data-tag="${esc(tag)}"${run ? " disabled" : ""}>${esc(T("wr.commit"))}</button>${run ? `<span class="small muted">${esc(T("wr.commit_wait"))}</span>` : `<span class="small muted">${esc(T("wr.dirty"))}</span>`}` : "";
+  return `<div class="write row"><label class="small muted" style="display:flex;gap:8px;align-items:center">${esc(T("wr.tester"))} <input type="text" data-draft="tester" value="${esc(draft("tester", store("telesma.tester")||""))}" maxlength="80" style="width:180px"></label><span class="chips" style="align-items:center">${commit}</span></div>`;
+}
+function toast(text, bad){
+  const el = document.getElementById("toast"); el.textContent = text; el.className = bad ? "bad" : ""; el.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(()=>{ el.hidden = true; }, bad ? 7000 : 3000);
+}
+function send(body, done){
+  fetch("/api/act", {method:"POST", headers:{"Content-Type":"application/json", "X-Telesma":"1"}, body:JSON.stringify(body)})
+    .then(r=> r.json().then(j=>({ok:r.ok, j})).catch(()=>({ok:false, j:{error:String(r.status)}})))
+    .then(({ok, j})=>{ if(ok){ if(done) done(j); } else toast(tx("wr.e_", "failed") + " " + (j.error||""), true); })
+    .catch(()=> toast(tx("wr.e_", "offline"), true));
+}
+function doAct(b){
+  const d = b.dataset, tag = d.tag;
+  if(d.act==="scenario"){
+    const k = `note:${tag}:${d.id}`, el = document.querySelector(`[data-draft="${CSS.escape(k)}"]`), note = (el ? el.value : draft(k)).trim();
+    if(d.mark==="broken" && !note){ toast(T("wr.need_note"), true); if(el) el.focus(); return; }
+    send({op:"scenario", tag, id:d.id, mark:d.mark, was:d.was, note:d.mark==="open" ? "" : note, tester:(draft("tester", store("telesma.tester")||"")).trim()}, ()=>{ delete ui.drafts[k]; if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); toast(T("wr.saved")); });
+  } else if(d.act==="bug") send({op:"bug", tag, id:d.id}, j=> toast(T("wr.bug_done") + " " + j.file));
+  else if(d.act==="commit") send({op:"commit", tag}, j=> toast(T("wr.commit_done") + " " + j.commit));
+  else if(d.act==="newsc"){
+    const v = k=> (draft("ns:"+k) || "").trim(), steps = v("steps").split("\n").map(x=>x.trim()).filter(Boolean);
+    if(!v("title") || !steps.length || !v("expected")){ toast(T("scn.need"), true); return; }
+    send({op:"new_scenario", title:v("title"), area:v("area"), steps, expected:v("expected"), tester:(draft("tester", store("telesma.tester")||"")).trim()}, j=>{
+      ["title","area","steps","expected"].forEach(k=> delete ui.drafts["ns:"+k]);
+      if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      toast(T("scn.sent") + " " + j.file); render.force = true; render(); render.force = false;
+    });
+  }
+}
+V.scenarios = ()=>{
+  let out = header(T("nav.scenarios"), esc(T("scn.sub")));
+  const f = ui.scFilter || "all", rels = S.releases.filter(r=>r.scenarios);
+  const count = m=> rels.reduce((a,r)=> a + r.scenarios.items.filter(x=> m==="all" || x.mark===m).length, 0);
+  let manual = chips("scFilter", f, [["all", `${T("scn.f_all")} · ${count("all")}`],["open", `${T("rel.m_open")} · ${count("open")}`],["broken", `${T("rel.m_broken")} · ${count("broken")}`],["ok", `${T("rel.m_ok")} · ${count("ok")}`]]);
+  const blocks = rels.map(r=>{
+    const s = r.scenarios, items = s.items.filter(x=> f==="all" || x.mark===f);
+    if(!items.length) return "";
+    return `<div data-key="${esc("scv:"+r.tag)}"><p style="padding-top:10px"><span class="mono" style="font-weight:600">${esc(r.tag)}</span> <span class="muted small num">· ${esc(day(r.date))} · ${items.length}</span></p>${scHeader(r.tag, s)}${scenarioList(r.tag, Object.assign({}, s, {items, checks:[]}))}</div>`;
+  }).join("");
+  manual += blocks || empty(rels.length ? T("scn.none_match") : T("scn.none_manual"));
+  out += card(`${T("scn.manual")} · ${count("all")}`, manual);
+  const fl = S.flows || [];
+  out += card(`${T("scn.flows")} · ${fl.length}`, fl.length ? `<p class="small muted">${esc(T("scn.flows_sub"))}</p><ul class="stack tight">${fl.map(x=>`<li class="item"><span class="mono muted" style="flex:none;width:76px">${esc(T("scn.step", x.n))}</span><span style="min-width:0;overflow-wrap:anywhere">${md(x.title)}</span></li>`).join("")}</ul>` : empty(T("scn.no_flows")));
+  const mine = c=> /^scenario-new-/.test(c.file);
+  const prop = S.todo.changes.filter(mine).map(c=>[c, "chq:"+c.file, "waiting"]).concat(S.changes_done.filter(mine).reverse().map(c=>[c, "chd:"+c.date+c.file, c.withdrawn ? "withdrawn" : "taken"]));
+  out += card(`${T("scn.proposed")} · ${prop.length}`, prop.length ? `<ul class="stack tight">${prop.map(([c,k,st])=>`<li class="item"><span class="num muted small" style="flex:none;width:84px">${esc(c.date ? day(c.date) : "")}</span><span style="min-width:0;overflow-wrap:anywhere">${jump("changes", k, md((c.title || c.file).replace(/^New test scenario:\s*/, "")), {chgKind:"all"})} <span class="tag ${st==="waiting"?"warn":st==="taken"?"good":""}">${esc(T("scn."+st))}</span></span></li>`).join("")}</ul>` : empty(T("scn.no_proposed")));
+  if(!S.write) return out + card(T("scn.add"), `<p class="muted">${esc(T("scn.add_off"))}</p>`);
+  const inp = (k, tag, extra)=> `<label class="small muted" style="display:flex;flex-direction:column;gap:4px">${esc(T("scn."+k))}${tag==="textarea" ? `<textarea rows="${extra}" data-draft="ns:${k}">${esc(draft("ns:"+k))}</textarea>` : `<input type="text" data-draft="ns:${k}" maxlength="${extra}" value="${esc(draft("ns:"+k))}">`}</label>`;
+  return out + card(T("scn.add"), `<p class="muted" style="max-width:70ch">${esc(T("scn.add_sub"))}</p><div class="write">${inp("title","input",200)}${inp("area","input",120)}${inp("steps","textarea",5)}${inp("expected","textarea",2)}<div class="chips"><button type="button" class="chip" data-act="newsc">${esc(T("scn.send"))}</button></div></div>`);
+};
+function scenarioList(tag, s){
+  let out = "", area = null;
+  s.items.forEach((x,i)=>{
+    if(x.area!==area){ area = x.area; out += `<p class="eyebrow" style="padding-top:8px">${esc(area)}</p>`; }
+    const f = (k,v)=> v ? `<p><span class="muted">${esc(T("rel."+k))}:</span> ${md(v)}</p>` : "";
+    const body = f("f_kind", x.kind) + (x.steps.length ? `<p class="muted">${esc(T("rel.f_steps"))}:</p><ol class="steps">${x.steps.map(st=>`<li>${md(st)}</li>`).join("")}</ol>` : "") + f("f_expected", x.expected) + f("f_failure", x.failure) + f("f_reference", x.reference) + f("f_measured", x.measured) + f("f_result", x.result) + (x.note ? `<p class="${x.mark==="broken"?"":"muted"}"><span class="muted">${esc(T("rel.f_note"))}:</span> ${md(x.note)}</p>` : "") + scControls(tag, s, x);
+    out += det(`sc:${tag}:${x.id||i}`, `<span style="display:flex;gap:10px;align-items:baseline;min-width:0"><span class="mono muted" style="flex:none">${esc(x.id)}</span><span style="min-width:0;overflow-wrap:anywhere">${md(x.title || x.result || x.id)} ${scMark(x.mark)}</span></span>`, body || `<p class="muted small">${esc(T("rel.no_detail"))}</p>`);
+  });
+  const groups = {}; s.checks.forEach(c=> (groups[c.area] = groups[c.area] || []).push(c));
+  Object.keys(groups).forEach(a=>{ out += det(`scc:${tag}:${a}`, `<span>${esc(a)} <span class="muted small">· ${groups[a].length}</span></span>`, `<ul>${groups[a].map(c=>`<li class="task"><span class="box ${c.mark==="ok"?"done":c.mark==="broken"?"human":""}" aria-hidden="true"></span><p style="min-width:0;overflow-wrap:anywhere">${md(c.text)}</p></li>`).join("")}</ul>`); });
+  return out ? `<div>${out}</div>` : "";
+}
+V.releases = ()=>{
+  const un = S.unreleased;
+  let out = header(T("nav.releases"), versionLine());
+  if(un.commits) out += card(T("rel.unreleased"), `<p class="muted">${esc(un.since ? T("rel.unreleased_sub", n(un.commits), un.since) : T("rel.unreleased_first", n(un.commits)))}</p>` + (un.tasks.length ? `<p class="eyebrow">${esc(T("rel.tasks_waiting"))}</p><ul class="stack tight">${un.tasks.map(t=>`<li>${md(t)}</li>`).join("")}</ul>` : ""));
+  if(!S.releases.length) return out + `<section class="card">${empty(T("rel.none"))}</section>`;
+  out += S.releases.map(r=>{
+    const s = r.scenarios;
+    const changes = s && s.changes.length ? `<p class="eyebrow">${esc(T("rel.what_changed"))}</p><ul class="stack tight">${s.changes.map(c=>`<li class="item"><span class="mark info" aria-hidden="true"></span><span>${md(c)}</span></li>`).join("")}</ul>` : "";
+    const sc = s ? det("scl:"+r.tag, `<span class="chips" style="align-items:center"><span class="eyebrow">${esc(T("rel.scenarios"))} · ${s.total}</span><span class="tag good">${esc(T("rel.sc_ok", s.ok))}</span><span class="tag ${s.broken?"bad":""}">${esc(T("rel.sc_broken", s.broken))}</span><span class="tag ${s.open?"warn":""}">${esc(T("rel.sc_open", s.open))}</span></span>`, `<p class="small muted"><code>${esc(s.path)}</code></p>${scHeader(r.tag, s)}${scenarioList(r.tag, s)}`) : `<p class="muted small">${esc(T("rel.no_scenarios"))}</p>`;
+    return `<section class="card" data-key="${esc("rel:"+r.tag)}"><div class="card-head"><h2 class="lead mono" style="font-size:20px">${esc(r.tag)}</h2><span class="muted num small">${esc(day(r.date))} · ${esc(T("rel.counts", r.commits, r.tasks))}</span></div><p style="max-width:70ch">${md(r.message)}</p>${changes}${sc}</section>`;
+  }).join("");
+  return out;
+};
+function taskLine(t){
+  const tags = [t.kind==="test" ? `<span class="tag">${esc(T("planv.test"))}</span>` : "", t.human && !t.done ? `<span class="tag warn">${esc(T("planv.human"))}</span>` : "", t.pr ? `<span class="tag accent">${esc(T("planv.pr", t.pr))}</span>` : "", ...t.tech.map(x=>`<span class="tag">${esc(x)}</span>`)].filter(Boolean).join(" ");
+  const req = t.requires.length && !t.done ? ` <span class="muted small">· ${esc(T("planv.requires", t.requires.join(", ")))}</span>` : "";
+  const ac = t.ac.length ? `<ul class="stack tight small muted" style="padding-left:2px">${t.ac.map(a=>`<li>– ${md(a)}</li>`).join("")}</ul>` : "";
+  return `<li class="task"${t.id?` data-task="${esc(t.id)}" tabindex="0"`:""}><span class="box ${t.done?"done":t.human?"human":""}" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p style="overflow-wrap:anywhere">${t.id?`<span class="mono muted">${esc(t.id)}</span> `:""}${md(t.title)} ${tags}${req}</p>${ac}</div></li>`;
+}
+V.plan = ()=>{
+  const plan = S.plan, f = ui.planFilter;
+  let out = header(T("plan"), `${n(plan.done)} / ${n(plan.total)} · ${pct(plan.done,plan.total)}%`);
+  if(!plan.phases.length) return out + `<section class="card">${empty(T("no_plan"))}</section>`;
+  out += chips("planFilter", f, [["all",T("filter.all")],["open",T("filter.open")],["done",T("filter.done")]]);
+  const phases = plan.phases.filter(p=> f==="all" || (f==="open" ? p.done<p.total : p.done===p.total));
+  const body = phases.map(p=>{
+    const tasks = p.tasks.filter(t=> f==="all" || (f==="open" ? !t.done : t.done));
+    const tags = (p.archived?` <span class="tag">${esc(T("planv.archived"))}</span>`:"") + (p.rework?` <span class="tag accent">${esc(T("planv.rework"))}</span>`:"");
+    const sum = `<div class="stack tight" style="flex:1;min-width:0"><div class="row"><span style="font-weight:600;overflow-wrap:anywhere">${esc(T("phase_n",p.id))} · ${md(p.title)}${tags}</span><span class="num muted small">${p.done} / ${p.total}</span></div>${bar(p.done,p.total,p.done===p.total&&p.total?"good":"")}</div>`;
+    return det("phase:"+p.id, sum, tasks.length ? `<ul>${tasks.map(taskLine).join("")}</ul>` : empty("–"));
+  }).join("");
+  return out + `<section class="card">${body || empty(T("planv.none_open"))}</section>`;
+};
+function chgTasks(c){
+  return c.tasks.length ? `<p class="eyebrow">${esc(T("chg.tasks"))}</p><ul>${c.tasks.map(t=>`<li class="task" data-task="${esc(t.id)}" tabindex="0"><span class="box ${t.done?"done":t.human?"human":""}" aria-hidden="true"></span><p style="overflow-wrap:anywhere;min-width:0"><span class="mono muted">${esc(t.id)}</span> ${md(t.title)}</p></li>`).join("")}</ul>` : "";
+}
+function chgText(c){ return c.text ? `<p class="eyebrow">${esc(T("chg.request"))}</p><div class="prose" style="white-space:normal">${rich(c.text)}</div>` : ""; }
+function chgRow(c, key){
+  const done = c.tasks.filter(t=>t.done).length;
+  const state = c.summary===undefined ? "" : c.withdrawn ? `<span class="tag warn">${esc(T("chg.withdrawn"))}</span>` : !c.tasks.length ? `<span class="tag">${esc(T("chg.applied"))}</span>` : done===c.tasks.length ? `<span class="tag good">${esc(T("chg.done"))}</span>` : `<span class="tag accent">${esc(T("chg.in_progress", done, c.tasks.length))}</span>`;
+  const head = `<span class="when num muted small" style="flex:none;width:84px">${esc(c.date ? day(c.date) : "")}</span><span style="min-width:0;overflow-wrap:anywhere">${md(c.title || c.summary || c.file)} ${c.kind?`<span class="tag ${c.kind==="bug"?"bad":""}">${esc(kindName(c.kind))}</span>`:""} ${c.priority==="critical"?`<span class="tag bad">${esc(T("chg.critical"))}</span>`:""} ${state}</span>`;
+  const meta = [["affects",c.affects],["source",c.source],["detected",c.detected],["modified",c.modified],["rework",c.rework]].filter(x=>x[1] && !/^(none|general|brak|—|-)$/i.test(x[1])).map(([k,v])=>`<p class="small"><span class="muted">${esc(T("chg."+k))}:</span> ${md(v)}</p>`).join("");
+  const body = (c.summary && c.title ? `<p>${md(c.summary)}</p>` : "") + meta + chgTasks(c) + (chgText(c) || (c.summary!==undefined ? `<p class="small muted">${esc(T("chg.no_text"))}</p>` : "")) + `<p class="small muted"><code>${esc(c.file)}</code></p>`;
+  return det(key, `<span style="display:flex;gap:12px;align-items:baseline;min-width:0">${head}</span>`, body);
+}
+V.changes = ()=>{
+  const q = S.todo.changes, all = S.changes_done.slice().reverse(), k = S.changes.kinds;
+  let out = header(T("nav.changes"), esc(T("chg.sub")));
+  out += `<div class="grid tiles">${tile(T("chg.queue"), n(q.length), T("chg.t_queue"), esc(T("chg.queue_sub")))}${tile(T("chg.taken"), n(S.changes.total), T("chg.t_taken"), esc(T("chg.by_kind", k.bug||0, k.correction||0, k.feature||0)))}${tile(T("chg.t_tasks"), n(S.changes.open_tasks), T("chg.t_open"), esc(T("chg.t_open_sub")))}</div>`;
+  out += card(`${T("chg.queue")} · ${q.length}`, q.length ? q.map(c=>chgRow(c, "chq:"+c.file)).join("") : empty(T("todo.no_changes")));
+  const kinds = ["bug","correction","feature"].filter(x=>k[x]);
+  if(!kinds.includes(ui.chgKind)) ui.chgKind = "all";
+  const shown = all.filter(c=> ui.chgKind==="all" || c.kind===ui.chgKind);
+  out += card(`${T("chg.taken")} · ${S.changes.total}`, all.length ? (kinds.length>1 ? chips("chgKind", ui.chgKind, [["all",T("chg.all")], ...kinds.map(x=>[x, `${kindName(x)} · ${k[x]}`])]) : "") + shown.map(c=>chgRow(c, "chd:"+c.date+c.file)).join("") : empty(T("chg.none_taken")));
+  return out;
+};
+V.todo = ()=>{
+  const open = []; S.plan.phases.forEach(p=> p.tasks.forEach(t=>{ if(!t.done) open.push([p,t]); }));
+  const total = S.plan.total - S.plan.done, shown = open.slice(0,40);
+  let out = header(T("nav.todo"));
+  let last = null, list = "";
+  shown.forEach(([p,t])=>{ if(p.id!==last){ list += `<li class="eyebrow" style="padding-top:10px">${esc(T("phase_n",p.id))} · ${esc(p.title)}</li>`; last = p.id; } list += taskLine(t); });
+  out += card(`${T("todo.open_tasks")} · ${n(total)}`, shown.length ? `<ul>${list}</ul>` + (total>shown.length?`<p class="small muted">${esc(T("todo.next_up", shown.length, n(total)))}</p>`:"") : empty(T("planv.none_open")), go("plan", T("whole_plan")));
+  const ch = S.todo.changes;
+  out += card(`${T("todo.changes")} · ${ch.length}`, ch.length ? `<ul class="stack">${ch.map(c=>`<li class="item"><span class="mark ${c.priority==="critical"?"stop":"info"}" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p>${md(c.title)} ${c.kind?`<span class="tag">${esc(kindName(c.kind))}</span>`:""}</p><p class="small muted"><code>${esc(c.file)}</code></p></div></li>`).join("")}</ul>` : empty(T("todo.no_changes")), go("changes", T("nav.changes")));
+  const bl = S.todo.backlog.filter(b=>!b.done), bd = S.todo.backlog.filter(b=>b.done);
+  out += card(`${T("todo.backlog")} · ${bl.length}`, bl.length ? `<ul class="stack">${bl.map(b=>`<li class="item" data-key="${esc("bl:"+b.title)}"><span class="mark" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p>${md(b.title)} ${b.priority?`<span class="tag ${b.priority==="P0"?"bad":b.priority==="P1"?"warn":""}">${esc(b.priority)}</span>`:""} ${b.area?`<span class="tag">${esc(b.area)}</span>`:""} ${b.promoted?`<span class="tag accent">${esc(T("todo.promoted"))}</span>`:""}</p>${b.context?`<p class="small muted">${md(b.context)}</p>`:""}</div></li>`).join("")}</ul>` : empty(T("todo.no_backlog")));
+  if(bd.length) out += `<section class="card">${det("bl-done", `<span style="font-weight:600">${esc(T("todo.backlog_done"))} · ${bd.length}</span>`, `<ul class="stack tight">${bd.map(b=>`<li class="task" data-key="${esc("bl:"+b.title)}"><span class="box done" aria-hidden="true"></span><p style="min-width:0;overflow-wrap:anywhere">${md(b.title)}${b.archived ? ` <span class="tag">${esc(T("archived"))}</span>` : ""}</p></li>`).join("")}</ul>`)}</section>`;
+  if(S.questions.open.length) out += card(`${T("todo.questions")} · ${S.questions.open.length}`, `<ul class="stack tight">${S.questions.open.map(q=>`<li><span class="mono muted">${esc(q.id)}</span> ${md(q.title)}</li>`).join("")}</ul>`);
+  return out;
+};
+function tbl(head, rows){ return rows.length ? `<div class="scroll"><table><thead><tr>${head.map(h=>`<th class="${h[1]||""}">${esc(h[0])}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>`<td class="${head[i][1]||""}${head[i][1]?" num":""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""; }
+V.stats = ()=>{
+  const u = S.usage, g = S.git, mins = u.minutes;
+  let out = header(T("nav.stats"), S.summary.start ? esc(S.summary.start) + " → " + esc(S.generated.slice(0,10)) : "");
+  out += `<section class="grid tiles">` + [
+    tile(T("stats.tasks"), n(S.plan.done), T("tiles.of_tasks", n(S.plan.total)), bar(S.plan.done, S.plan.total, "good")),
+    tile(T("stats.commits"), n(g.commits), "", ""),
+    tile(T("stats.time"), mins>=120 ? n(Math.round(mins/60)) : n(mins), mins>=120 ? T("tiles.hours") : T("tiles.minutes"), esc(`${T("stats.sessions")}: ${u.sessions.length}`)),
+    tile(T("stats.tokens"), big(u.tokens.total), "", esc(`${T("stats.output")}: ${big(u.tokens.output)}`)),
+    tile(T("stats.lines"), n(g.added), "", esc(T("stats.lines_sub", n(g.deleted)))),
+    tile(T("stats.test_share"), pct(g.test_added, g.added)+"%", "", esc(T("stats.test_share_sub")))
+  ].join("") + `</section>`;
+  if(!u.has_record) out += `<p class="muted">${esc(T("stats.no_usage"))}</p>`;
+  const days = u.by_day.slice(-45).map(d=>({label:day(d.date), v:d.tasks}));
+  const tr = u.tries, trTotal = tr["1"]+tr["2"]+tr["3+"];
+  const tries = trTotal ? `<div class="stack">${[["1","tries_1","good"],["2","tries_2",""],["3+","tries_3","bad"]].map(([k,l,c])=>`<div class="stack tight"><div class="row"><span>${esc(T("stats."+l))}</span><span class="num muted small">${tr[k]} · ${pct(tr[k],trTotal)}%</span></div>${bar(tr[k],trTotal,c)}</div>`).join("")}</div>` : empty("–");
+  out += `<section class="grid">${card(T("stats.per_day"), days.length ? bars(days) : empty("–"))}${card(T("stats.tries"), tries)}</section>`;
+  const byPhase = tbl([[T("phase")],[T("stats.tasks_col"),"r"],[T("stats.minutes_col"),"r"],[T("stats.tokens_col"),"r"]], u.by_phase.map(p=>[esc(p.phase), n(p.tasks), n(p.minutes), big(p.tokens)]));
+  const byModel = tbl([[T("stats.model")],[T("stats.turns"),"r"],[T("stats.output"),"r"],[T("stats.tokens_col"),"r"]], u.by_model.map(m=>[`<span class="mono">${esc(m.model)}</span>`, n(m.turns), big(m.output), big(m.tokens)]));
+  const byMode = tbl([[T("stats.mode_col")],[T("stats.sessions"),"r"],[T("stats.tasks_col"),"r"],[T("stats.minutes_col"),"r"],[T("stats.tokens_col"),"r"]], u.by_mode.map(m=>[esc(modeName(m.mode)), n(m.sessions), n(m.tasks), n(m.minutes), big(m.tokens)]));
+  out += `<section class="grid">${card(T("stats.by_phase"), byPhase || empty("–"))}${card(T("stats.by_mode"), byMode || empty("–"))}</section>`;
+  out += card(T("stats.by_model"), byModel || empty("–"));
+  const runs = S.tests.runs.slice().reverse().slice(0,20);
+  out += card(T("stats.runs"), runs.length ? `<ul class="feed">${runs.map(r=>`<li><span class="when num">${esc(day(r.date))}</span><span class="dot ${r.verdict==="red"?"bad":"good"}" aria-hidden="true"></span><span class="what"><strong>${md(r.title)}</strong>${r.pass!=null?` · <span class="num">${n(r.pass)} ${esc(T("stats.passing"))}</span>`:""}<br><span class="small muted">${md(r.text)}</span></span></li>`).join("")}</ul>` : empty(T("tiles.no_runs")));
+  out += `<section class="card">${det("commits", `<span class="sec" style="font-weight:600">${esc(T("cm.title"))} · ${n(S.commits.length)}</span>`, S.commits.map(commitRow).join("") || empty("–"))}</section>`;
+  const pr = S.problems.slice().reverse().slice(0,8);
+  out += card(`${T("stats.problems")} · ${n(S.problems.length)}`, pr.length ? `<ul class="feed">${pr.map(p=>`<li><span class="when num">${esc(day(p.date))}</span><span class="dot warn" aria-hidden="true"></span><span class="what">${md(p.text)}</span></li>`).join("")}</ul>` : empty(T("stats.no_problems")), `<a class="small" href="#decisions" data-set="decTab" data-val="log">${esc(T("dec_v.t_log"))} →</a>`);
+  return out;
+};
+function journal(entries, labels, prefix){
+  if(!entries.length) return empty(T("sess.no_entries"));
+  return entries.map((e,i)=>{
+    const kind = e.fields.Kind ? ` <span class="tag">${esc(kindName(e.fields.Kind))}</span>` : "";
+    const body = kv(Object.entries(e.fields).filter(([k])=>k!=="Kind").map(([k,v])=>[labels[k]||k, md(v)])) + (e.lines.length ? `<ul class="stack tight small">${e.lines.map(l=>`<li>${md(l)}</li>`).join("")}</ul>` : "");
+    return det(prefix ? `${prefix}:${e.date}${e.time}:${e.title}` : `j:${e.date}${e.time}${i}:${e.title}`, `<span class="num muted small" style="flex:none;width:92px">${esc(day(e.date+(e.time?" "+e.time:"")))}</span><span style="min-width:0;overflow-wrap:anywhere">${md(e.title)}${kind}</span>`, body || empty("–"));
+  }).join("");
+}
+V.sessions = ()=>{
+  const m = ui.sessMode, all = S.usage.sessions;
+  let out = header(T("nav.sessions"), esc(T("sess.limited")));
+  if(S.status.running) out += `<p>${go("live", T("live.title"))}</p>`;
+  out += chips("sessMode", m, [["all",T("filter.all")],["1",modeName("1")],["2",modeName("2")],["3",modeName("3")],["4",modeName("4")],["5",modeName("5")],["talk",T("sess.talks")]]);
+  const rows = all.filter(s=> m==="all" || s.mode===m);
+  if(m!=="talk"){
+    const table = tbl([[T("sess.from")],[T("sess.mode")],[T("sess.minutes"),"r"],[T("sess.tasks"),"r"],[T("sess.tokens"),"r"],[T("sess.tools"),"r"],[T("sess.model")]],
+      rows.slice(0,80).map(s=>[`<span class="num">${esc(day(s.from))}</span>${s.live?` <span class="tag good">${esc(T("sess.live"))}</span>`:""}`, esc(modeName(s.mode)), n(s.minutes), n(s.tasks), big(s.tokens.total), `${n(s.tool_calls)}${s.tool_errors?` <span class="muted">(${esc(T("sess.errors", s.tool_errors))})</span>`:""}`, `<span class="mono">${esc(s.model)}</span>`]));
+    out += card(T("stats.sessions")+" · "+rows.length, table || empty(T("sess.none")));
+  }
+  if(m==="all" || m==="1"){
+    const h = S.history.slice().reverse().slice(0,60);
+    out += card(T("sess.history"), tbl([[T("task")],[T("tiles.tests")],[T("stats.tries"),"r"],["Commit"],[T("sess.to")]], h.map(r=>[md(r.task), esc(r.tests), n(r.tries), `<span class="mono">${esc(r.commit)}</span>`, `<span class="num">${esc(day((r.date+" "+r.time).trim()))}</span>`])) || empty(T("sess.no_entries")));
+  }
+  if(m==="2") out += card(T("sess.journal_bugfix"), journal(S.logs.bugfixes, {}));
+  if(m==="3") out += card(T("sess.journal_review"), journal(S.logs.reviews, {}));
+  if(m==="talk" || m==="all") out += card(T("sess.journal_talk"), journal(S.logs.decisions, {}));
+  if(m==="4"){
+    const a = S.artifacts, fig = x=> `<figure>${x.video ? `<video controls preload="metadata" src="/artifact/${encodeURI(x.path)}"></video>` : `<img loading="lazy" alt="${esc(x.name)}" src="/artifact/${encodeURI(x.path)}">`}<figcaption>${esc(x.name)}</figcaption></figure>`;
+    const body = (a.screens.length ? `<p class="eyebrow">${esc(T("sess.screens"))}</p><div class="gallery">${a.screens.map(fig).join("")}</div>` : "") + (a.flows.length ? `<p class="eyebrow">${esc(T("sess.flows"))}</p><div class="gallery">${a.flows.map(fig).join("")}</div>` : "");
+    out += card(T("sess.journal_artifacts"), body || empty(T("sess.no_entries")));
+  }
+  if(m==="5") out += card(T("nav.improve"), `<div class="stack">${S.improve.goals.filter(g=>g.active).map(goalRow).join("") || empty(T("imp.off"))}</div>`, S.improve.enabled ? go("improve", T("cycles_link")) : "");
+  return out;
+};
+V.improve = ()=>{
+  const imp = S.improve;
+  let out = header(T("nav.improve"));
+  if(!imp.enabled) return out + `<section class="card">${empty(T("imp.off"))}</section>`;
+  if(imp.pending) out += `<div class="pill" style="width:fit-content"><span class="dot ${S.status.running?"accent":"warn"}" aria-hidden="true"></span>${esc(T(S.status.running?"imp.pending":"imp.interrupted", imp.pending.cycle, imp.pending.goal))}</div>`;
+  out += `<section class="grid">` + imp.goals.map(g=>{
+    const state = !g.active ? `<span class="tag">${esc(T("imp.retired"))}</span>` : g.reached ? `<span class="tag good">${esc(T("imp.reached"))}</span>` : g.set_aside ? `<span class="tag warn">${esc(T("imp.set_aside"))}</span>` : "";
+    const meta = g.active ? [T("imp."+g.direction), T("imp.target", g6(g.target)), T("imp.gain", g6(g.gain)), g.first!=null ? T("imp.started_at", g6(g.first)) : ""].filter(Boolean).join(" · ") : "";
+    return `<section class="card"><div class="card-head"><h2 class="sec mono">${esc(g.name)}</h2>${state}</div><p class="big num">${g6(g.value)} <small>${esc(T("imp.now"))}</small></p><p class="small muted">${esc(meta)}</p>${goalChart(g)}<p class="small muted">${esc(T("imp.merged_n", g.accepted))} · ${esc(T("imp.rejected_n", g.rejected))}</p></section>`;
+  }).join("") + `</section>`;
+  const f = ui.cycleFilter, cycles = imp.cycles.filter(c=> f==="all" || c.verdict===f);
+  const list = cycles.map(c=>{
+    const names = Object.keys(Object.assign({}, c.before, c.after));
+    const meas = names.map(k=>`<span class="num">${esc(k)}: ${g6(c.before[k])} → ${g6(c.after[k])}</span>`).join(" · ");
+    const sum = `<span class="num muted small" style="flex:none;width:70px">${esc(T("imp.cycle", c.cycle))}</span><span class="tag ${c.verdict==="accepted"?"good":"bad"}">${esc(T("imp."+(c.verdict==="accepted"?"accepted":"rejected")))}</span><span style="min-width:0;overflow-wrap:anywhere"><span class="mono">${esc(c.goal)}</span> · ${md(c.hypothesis)}</span>`;
+    return det("cycle:"+c.cycle, sum, kv([[T("imp.hypothesis"), md(c.hypothesis)],[T("imp.scope"), md(c.scope)],[T("imp.again"), md(c.again)],[T("imp.measurements"), meas],[T("q.result"), esc(c.reason)],[T("imp.conclusion"), md(c.conclusion)],[T("imp.code"), c.ref?`<code>${esc(c.ref)}</code>`:""],[T("imp.made_by"), esc([c.model, c.telesma?"Telesma "+c.telesma:""].filter(Boolean).join(", "))],[T("sess.to"), esc(day(c.date))]]));
+  }).join("");
+  out += `<section class="card"><div class="card-head"><h2 class="sec">${esc(T("imp.cycles"))} · ${cycles.length}</h2>${chips("cycleFilter", f, [["all",T("filter.all")],["accepted",T("filter.accepted")],["rejected",T("filter.rejected")]])}</div>${list || empty(T("imp.no_cycles"))}</section>`;
+  if(imp.changes.length) out += card(T("imp.changes"), `<ul class="feed">${imp.changes.slice().reverse().map(c=>`<li><span class="when num">${esc(day(c.date))}</span><span class="dot" aria-hidden="true"></span><span class="what">${md(c.text)}</span></li>`).join("")}</ul>`);
+  if(imp.notes.length) out += card(T("imp.notes"), `<ul class="stack tight">${imp.notes.map(x=>`<li>${md(x.replace(/^- /,""))}</li>`).join("")}</ul>`);
+  return out;
+};
+V.quality = ()=>{
+  const q = S.quality;
+  let out = header(T("nav.quality"));
+  if(!q.enabled && !q.checks.length) out += `<section class="card">${empty(T("q.off"))}</section>`;
+  if(q.checks.length){
+    out += card(T("q.checks"), tbl([[T("q.check")],[T("q.result")],[T("q.runs"),"r"],[T("q.last")],[""]], q.checks.map(c=>{
+      const b = Object.entries(c.counts).filter(([k])=>/^block/.test(k)).reduce((s,[,v])=>s+v,0), w = Object.entries(c.counts).filter(([k])=>/^warn/.test(k)).reduce((s,[,v])=>s+v,0);
+      return [`<span class="mono">${esc(c.check)}</span>`, decision(c.decision), n(c.runs), `<span class="num">${esc(day(c.last))}</span>`, `<span class="muted small">${[b?T("q.blocked_n",b):"", w?T("q.warned_n",w):""].filter(Boolean).map(esc).join(" · ")}</span>`];
+    })));
+    out += card(T("q.findings"), q.findings.length ? tbl([[T("q.when")],[T("q.check")],[T("q.result")],[""]], q.findings.slice(0,40).map(f=>[`<span class="num">${esc(day(f.ts))}</span>`, `<span class="mono">${esc(f.check)}</span>${f.rule?` <span class="muted">${esc(f.rule)}</span>`:""}`, decision(f.decision), `<code>${esc(f.file)}${f.line?":"+f.line:""}</code>${f.message?`<br><span class="small muted">${md(f.message)}</span>`:""}`])) : empty(T("q.no_findings")));
+  }
+  const sec = q.security;
+  out += `<section class="grid tiles">` + (sec ? [tile(T("q.routes"), n(sec.routes), "", esc(`${T("q.public")}: ${sec.public} · ${T("q.unknown")}: ${sec.unknown}`)), tile(T("q.roles"), n(sec.roles), "", ""), tile(T("q.outbound"), n(sec.outbound), "", "")].join("") : "") + tile(T("q.exceptions"), n(q.exceptions), "", "") + `</section>`;
+  if(!sec) out += `<p class="muted small">${esc(T("q.no_map"))}</p>`;
+  const smap = S.docs.find(d=>d.id.endsWith("/SECURITY_MAP.md"));
+  if(smap) out += `<p><a class="ext" href="${docHref(smap)}">${esc(T("q.open_map"))} →</a></p>`;
+  const j = Object.entries(q.judge);
+  if(j.length) out += card(T("q.judge"), `<p class="small muted">${esc(T("q.judge_sub"))}</p><div class="chips">${j.sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="tag">${esc(k)}: <span class="num">${n(v)}</span></span>`).join("")}</div>`);
+  return out;
+};
+
+// --- documents: a small, safe Markdown reader ---------------------------------------------
+function plain(s){ return String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l"); }
+function slug(s){ return plain(s).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""); }
+function docView(d){ return d.group==="spec" ? "spec" : "docs"; }
+function docHref(d){ return `#${docView(d)}:${encodeURI(d.id)}`; }
+function resolveDoc(rel, base){
+  if(!rel) return "";
+  const parts = (rel[0]==="/" ? [] : String(base||"").split("/").slice(0,-1)).concat(rel.split("/")), out = [];
+  parts.forEach(p=>{ if(p===".."){ out.pop(); } else if(p && p!=="."){ out.push(p); } });
+  return out.join("/");
+}
+function docLink(t, u, base){
+  u = u.replace(/&amp;/g, "&");
+  if(/^https?:\/\//i.test(u)) return `<a class="ext" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+  let path = ""; try{ path = resolveDoc(decodeURI(u.split("#")[0]), base); }catch(e){ path = ""; }
+  const d = path && S && S.docs.find(x=>x.id===path);
+  return d ? `<a class="ext" href="${docHref(d)}">${t}</a>` : t;
+}
+function inline(s, base){
+  return String(s).split(/(`[^`\n]+`)/).map(part=>{
+    if(part.length>2 && part[0]==="`" && part[part.length-1]==="`") return `<code>${esc(part.slice(1,-1))}</code>`;
+    let h = esc(part);
+    h = h.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m,t,u)=> docLink(t, u, base));
+    h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/~~([^~]+)~~/g, "<s>$1</s>");
+    return h.replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
+  }).join("");
+}
+// Free text of several lines (what the model said, a request, a blocker) as Markdown: fenced
+// code, headings, lists, tables — the same renderer the documents use, sized for a card.
+function rich(text){ return `<div class="doc rich">${mdDoc(text).html}</div>`; }
+function mdDoc(text, base){
+  text = String(text||"").replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/^---\n[\s\S]*?\n---\n/, "");
+  const L = text.split("\n"), out = [], toc = [], used = {};
+  const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  const indent = l=> l.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+  const isSep = l=> /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l) && l.includes("-");
+  const cells = l=> l.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g, "|"));
+  const blockStart = l=> /^\s*(```|~~~)/.test(l) || /^#{1,6}\s/.test(l) || l.trim().startsWith("|") || /^\s*>/.test(l) || LIST.test(l);
+  const lines = a=> inline(a.join("\n"), base).replace(/\n/g, "<br>");
+  let i = 0;
+  const FENCE = /^\s*(```+|~~~+)/;
+  // A fenced block indented under a list item stays in that item, without the item's indent.
+  function fenced(mark){
+    const ind0 = indent(L[i]), buf = []; i++;
+    while(i < L.length && !L[i].trim().startsWith(mark)){ buf.push(L[i].slice(Math.min(ind0, L[i].match(/^\s*/)[0].length))); i++; }
+    i++; return `<pre class="code">${esc(buf.join("\n"))}</pre>`;
+  }
+  function list(){
+    const base0 = indent(L[i]), ordered = /^\s*\d+[.)]\s/.test(L[i]);
+    let html = ordered ? "<ol>" : "<ul>";
+    while(i < L.length){
+      const l = L[i];
+      if(!l.trim()){
+        const nx = L[i+1];
+        if(nx!==undefined && nx.trim() && ((LIST.test(nx) && indent(nx)>=base0) || indent(nx)>base0)){ i++; continue; }
+        break;
+      }
+      const m = l.match(LIST), ind = indent(l), f = l.match(FENCE);
+      if(f && ind > base0 && html.endsWith("</li>")){ html = html.slice(0, -5) + fenced(f[1]) + "</li>"; continue; }
+      if(!m || ind < base0 || (ind===base0 && /\d/.test(m[2][0])!==ordered)) break;
+      if(ind > base0){ html += list(); continue; }
+      const body = [m[3]]; let sub = ""; i++;
+      while(i < L.length){
+        const x = L[i], f = x.match(FENCE);
+        if(f && indent(x) > base0){ sub += fenced(f[1]); continue; }
+        if(!x.trim()) break;
+        if(LIST.test(x)){ if(indent(x) > base0){ sub += list(); continue; } break; }
+        if(indent(x) > base0 && !/^\s*(```|~~~)/.test(x)){ body.push(x.trim()); i++; continue; }
+        break;
+      }
+      let first = body[0], box = "";
+      const c = first.match(/^\[( |x|X|-)\]\s+(.*)$/);
+      if(c){ box = `<span class="box ${c[1]===" " ? "" : c[1]==="-" ? "human" : "done"}" aria-hidden="true"></span>`; body[0] = c[2]; }
+      html += `<li${box ? ' class="check"' : ""}>${box}<span>${lines(body)}</span>${sub}</li>`;
+    }
+    return html + (ordered ? "</ol>" : "</ul>");
+  }
+  while(i < L.length){
+    const l = L[i];
+    let m;
+    if(!l.trim()){ i++; continue; }
+    if((m = l.match(/^\s*(```+|~~~+)/))){
+      const buf = []; i++;
+      while(i < L.length && !L[i].trim().startsWith(m[1])){ buf.push(L[i]); i++; }
+      i++; out.push(`<pre class="code">${esc(buf.join("\n"))}</pre>`); continue;
+    }
+    if((m = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/))){
+      const lv = Math.min(m[1].length, 4); let id = "h-" + slug(m[2]);
+      if(used[id]){ used[id]++; id += "-" + used[id]; } else used[id] = 1;
+      toc.push({lv, text:m[2], id});
+      out.push(`<h${lv+1} id="${id}">${inline(m[2], base)}</h${lv+1}>`); i++; continue;
+    }
+    if(/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)){ out.push("<hr>"); i++; continue; }
+    if(l.trim().startsWith("|") && L[i+1]!==undefined && isSep(L[i+1])){
+      const head = cells(l), rows = []; i += 2;
+      while(i < L.length && L[i].trim().startsWith("|")){ rows.push(cells(L[i])); i++; }
+      out.push(`<div class="tablewrap"><table><thead><tr>${head.map(c=>`<th>${inline(c, base)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${inline(c, base)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    if(/^\s*>/.test(l)){
+      const buf = [];
+      while(i < L.length && /^\s*>/.test(L[i])){ buf.push(L[i].replace(/^\s*>\s?/, "")); i++; }
+      out.push(`<blockquote>${mdDoc(buf.join("\n"), base).html}</blockquote>`); continue;
+    }
+    if(LIST.test(l)){ out.push(list()); continue; }
+    const buf = [l]; i++;
+    while(i < L.length && L[i].trim() && !blockStart(L[i])){ buf.push(L[i]); i++; }
+    out.push(`<p>${lines(buf)}</p>`);
+  }
+  return {html: out.join("\n"), toc};
+}
+const docCache = {};
+function docText(d){
+  const c = docCache[d.id];
+  if(c && c.stamp===d.stamp) return c.text;
+  if(!c || c.loading!==d.stamp){
+    docCache[d.id] = {stamp: c ? c.stamp : null, text: c ? c.text : null, loading: d.stamp};
+    fetch("/api/doc?p=" + encodeURIComponent(d.id)).then(r=> r.ok ? r.json() : {text:""}).then(j=>{ docCache[d.id] = {stamp:d.stamp, text:j.text||""}; render(); }).catch(()=>{ docCache[d.id] = {stamp:d.stamp, text:""}; render(); });
+  }
+  return c ? c.text : null;
+}
+function size(b){ return b >= 1048576 ? T("units_mb", (b/1048576).toFixed(1)) : T("units_kb", Math.max(1, Math.round(b/1024))); }
+function docPage(d, back){
+  const text = docText(d);
+  let out = header(d.title, `<code>${esc(d.id)}</code> · ${esc(size(d.size))}`) + `<p><a class="small" href="#${back}">← ${esc(T("nav."+back))}</a></p>`;
+  if(text===null){ ui.pending = true; return out + `<section class="card">${empty(T("loading"))}</section>`; }
+  const r = mdDoc(text, d.id), toc = r.toc.filter(h=>h.lv>=2 && h.lv<=3);
+  if(toc.length > 3) out += det("toc:"+d.id, `<span class="eyebrow">${esc(T("docs.toc"))} · ${toc.length}</span>`, `<ul class="toc">${toc.map(h=>`<li class="l${h.lv}"><a href="#${currentView()}:${encodeURI(d.id)}" data-anchor="${esc(h.id)}">${inline(h.text, d.id)}</a></li>`).join("")}</ul>`).replace("<details", '<details class="card flat"');
+  return out + `<section class="card"><div class="doc">${r.html || empty(T("docs.empty"))}</div></section>`;
+}
+function docList(groups){
+  return groups.map(g=>{
+    const ds = S.docs.filter(d=>d.group===g);
+    return ds.length ? card(`${tx("docs.g_", g)} · ${ds.length}`, `<ul class="stack tight">${ds.map(d=>`<li class="item"><span class="mark info" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p><a class="ext" href="${docHref(d)}">${esc(d.title)}</a></p><p class="small muted"><code>${esc(d.id)}</code> · ${esc(size(d.size))}</p></div></li>`).join("")}</ul>`) : "";
+  }).join("");
+}
+function hashArg(){ const h = location.hash.slice(1), i = h.indexOf(":"); if(i < 0) return ""; try{ return decodeURI(h.slice(i+1)); }catch(e){ return h.slice(i+1); } }
+V.docs = ()=>{
+  const d = S.docs.find(x=>x.id===hashArg());
+  if(d) return docPage(d, "docs");
+  const body = docList(["project","docs","state","spec","archive"]);
+  return header(T("nav.docs"), esc(T("docs.sub"))) + (body || `<section class="card">${empty(T("docs.none"))}</section>`);
+};
+
+// --- decisions and journals -----------------------------------------------------------------
+function rowTags(x){ return (x.pinned ? ` <span class="tag accent">${esc(T("dec_v.pinned"))}</span>` : "") + (x.archived ? ` <span class="tag">${esc(T("archived"))}</span>` : ""); }
+V.decisions = ()=>{
+  const L = S.logs, C = S.context;
+  const tabs = [["journal", L.decisions.length], ["key", C.decisions.length], ["known", C.problems.length], ["log", S.problems.length], ["bugfixes", L.bugfixes.length], ["reviews", L.reviews.length]].filter(([k,c])=> c || k==="journal");
+  if(!tabs.some(t=>t[0]===ui.decTab)) ui.decTab = "journal";
+  let out = header(T("nav.decisions"), esc(T("dec_v.sub")));
+  out += chips("decTab", ui.decTab, tabs.map(([k,c])=>[k, `${tx("dec_v.t_", k)} · ${c}`]));
+  const t = ui.decTab; let body = "";
+  if(t==="journal"){
+    const kinds = {}; L.decisions.forEach(e=>{ const k = String(e.fields.Kind||"").toLowerCase(); if(k) kinds[k] = (kinds[k]||0)+1; });
+    const ks = Object.keys(kinds); if(ui.decKind!=="all" && !kinds[ui.decKind]) ui.decKind = "all";
+    const shown = L.decisions.filter(e=> ui.decKind==="all" || String(e.fields.Kind||"").toLowerCase()===ui.decKind);
+    body = (ks.length>1 ? chips("decKind", ui.decKind, [["all", T("chg.all")], ...ks.map(k=>[k, `${kindName(k)} · ${kinds[k]}`])]) : "") + `<div>${journal(shown, {}, "dec")}</div>`;
+  } else if(t==="bugfixes") body = `<div>${journal(L.bugfixes, {}, "bf")}</div>`;
+  else if(t==="reviews") body = `<div>${journal(L.reviews, {}, "rv")}</div>`;
+  else if(t==="key") body = `<p class="small muted">${esc(T("dec_v.key_sub"))}</p><ul class="feed">${C.decisions.map(d=>`<li data-key="${esc("kd:"+d.date+":"+d.decision.slice(0,40))}"><span class="when num">${esc(day(d.date))}</span><span class="dot ${d.pinned?"accent":""}" aria-hidden="true"></span><span class="what">${md(d.decision)}${rowTags(d)}${d.reason?`<br><span class="small muted">${md(d.reason)}</span>`:""}</span></li>`).join("")}</ul>`;
+  else if(t==="known") body = `<p class="small muted">${esc(T("dec_v.known_sub"))}</p><ul class="stack">${C.problems.map(p=>`<li class="item" data-key="${esc("kp:"+p.problem.slice(0,40))}"><span class="mark act" aria-hidden="true"></span><div class="stack tight" style="min-width:0"><p style="overflow-wrap:anywhere">${md(p.problem)}${rowTags(p)}</p><p class="small muted" style="overflow-wrap:anywhere">→ ${md(p.solution)}</p></div></li>`).join("")}</ul>`;
+  else body = `<p class="small muted">${esc(T("dec_v.log_sub"))}</p><ul class="feed">${S.problems.slice().reverse().map(p=>`<li data-key="${esc("pl:"+p.date+":"+p.text.slice(0,40))}"><span class="when num">${esc(day(p.date))}</span><span class="dot warn" aria-hidden="true"></span><span class="what">${md(p.text)}${rowTags(p)}</span></li>`).join("")}</ul>`;
+  return out + `<section class="card">${body}</section>`;
+};
+
+// --- specification ---------------------------------------------------------------------------
+V.spec = ()=>{
+  const d = S.docs.find(x=>x.id===hashArg());
+  if(d) return docPage(d, "spec");
+  const q = S.questions, E = q.entries || [];
+  let out = header(T("nav.spec"), esc(T("spec.sub")));
+  out += docList(["spec"]) || `<section class="card">${empty(T("spec.no_docs"))}</section>`;
+  const cnt = k=> E.filter(e=>e.id[0]===k).length, open = E.filter(e=>!e.done).length;
+  const opts = [["all", `${T("chg.all")} · ${E.length}`], ["Q", `${T("spec.q")} · ${cnt("Q")}`], ["A", `${T("spec.a")} · ${cnt("A")}`], ["S", `${T("spec.s")} · ${cnt("S")}`]].filter(o=> o[0]==="all" || cnt(o[0]));
+  if(open) opts.push(["open", `${T("spec.open")} · ${open}`]);
+  if(!opts.some(o=>o[0]===ui.qType)) ui.qType = "all";
+  const shown = E.filter(e=> ui.qType==="all" || (ui.qType==="open" ? !e.done : e.id[0]===ui.qType));
+  out += card(`${T("spec.entries")} · ${E.length}`, E.length ? chips("qType", ui.qType, opts) + `<div>${shown.map(e=> det("q:"+e.id, `<span style="display:flex;gap:10px;align-items:baseline;min-width:0"><span class="mono muted" style="flex:none;width:34px">${esc(e.id)}</span><span style="min-width:0;overflow-wrap:anywhere">${md(e.title)} ${e.done ? "" : `<span class="tag warn">${esc(T("spec.open"))}</span>`}</span></span>`, kv(e.fields.map(([k,v])=>[k, md(v)])) || empty("–"))).join("")}</div>` : empty(T("spec.no_entries")));
+  return out;
+};
+
+// --- configuration ---------------------------------------------------------------------------
+V.config = ()=>{
+  let out = header(T("nav.config"), `${esc(T("cfg.sub"))} <code>telesma/config.md</code>`);
+  if(!S.config.length) return out + `<section class="card">${empty(T("cfg.none"))}</section>`;
+  return out + `<section class="grid">${S.config.map(s=> card(s.title, kv(s.rows.map(([k,v])=>[k, v ? md(v) : `<span class="muted">–</span>`])))).join("")}</section>`;
+};
+
+// --- the card of one task --------------------------------------------------------------------
+function findTask(id){ for(const p of S.plan.phases) for(const t of p.tasks) if(t.id===id) return [p, t]; return null; }
+function taskRe(id){ return new RegExp("(?:^|[^0-9.A-Za-z])" + id.replace(/[.]/g, "\\.") + "(?![0-9A-Za-z]|\\.[0-9Z])"); }
+function commitRow(c){
+  const files = c.files.length ? `<ul class="stack tight small">${c.files.map(f=>`<li style="overflow-wrap:anywhere"><code>${esc(f[0])}</code> <span class="num muted">${f[1]==null ? "" : "+"+f[1]+" −"+f[2]}</span></li>`).join("")}</ul>` + (c.more ? `<p class="small muted">${esc(T("cm.more", c.more))}</p>` : "") : `<p class="small muted">${esc(T("cm.no_files"))}</p>`;
+  return det("cm:"+c.hash, `<span style="display:flex;gap:10px;align-items:baseline;min-width:0;flex:1"><span class="num muted small" style="flex:none;width:92px">${esc(day(c.ts))}</span><span style="min-width:0;overflow-wrap:anywhere;flex:1">${md(c.subject)}</span><span class="num small muted" style="flex:none">+${n(c.added)} −${n(c.deleted)}</span></span>`, `<p class="small muted mono">${esc(c.hash)}</p>` + files);
+}
+function jump(view, key, label, set){ return `<a class="ext" href="#${view}" data-jump="${esc(key)}"${set ? ` data-jset="${esc(JSON.stringify(set))}"` : ""}>${label}</a>`; }
+function taskCard(id){
+  const hit = findTask(id);
+  if(!hit) return `<div class="panel-head"><h2 class="lead">${esc(id)}</h2><button type="button" class="chip" data-close>${esc(T("close"))}</button></div>${empty(T("tcard.gone"))}`;
+  const [p, t] = hit, re = taskRe(id), part = (title, body)=> body ? `<div class="stack tight"><p class="eyebrow">${esc(title)}</p>${body}</div>` : "";
+  const state = t.done ? `<span class="tag good">${esc(T("tcard.done"))}</span>` : t.human ? `<span class="tag warn">${esc(T("planv.human"))}</span>` : S.status.now && S.status.now.id===id ? `<span class="tag accent">${esc(T("tcard.now"))}</span>` : `<span class="tag">${esc(T("tcard.open"))}</span>`;
+  let out = `<div class="panel-head"><div class="stack tight" style="min-width:0"><p class="eyebrow">${esc(T("phase_n", p.id))} · ${esc(p.title)}</p><h2 class="lead"><span class="mono muted">${esc(id)}</span> ${md(t.title)}</h2><p>${state} ${t.kind==="test" ? `<span class="tag">${esc(T("planv.test"))}</span>` : ""} ${t.pr ? `<span class="tag accent">${esc(T("planv.pr", t.pr))}</span>` : ""} ${t.tech.map(x=>`<span class="tag">${esc(x)}</span>`).join(" ")}</p></div><button type="button" class="chip" data-close>${esc(T("close"))}</button></div>`;
+  out += part(T("tcard.ac"), t.ac.length ? `<ul class="stack tight">${t.ac.map(a=>`<li>– ${md(a)}</li>`).join("")}</ul>` : "");
+  const rel = ids=> `<ul>${ids.map(x=>{ const h = findTask(x); return h ? taskLine(h[1]) : `<li class="task"><span class="mono muted">${esc(x)}</span></li>`; }).join("")}</ul>`;
+  out += part(T("tcard.requires"), t.requires.length ? rel(t.requires) : "");
+  const dependents = []; S.plan.phases.forEach(q=> q.tasks.forEach(x=>{ if(x.requires.includes(id)) dependents.push(x.id); }));
+  out += part(T("tcard.needed_by"), dependents.length ? rel(dependents) : "");
+  const hist = S.history.filter(h=> re.test(h.task.slice(0, 40)));
+  out += part(T("tcard.history"), hist.length ? `<ul class="stack tight">${hist.map(h=>`<li><span class="num">${esc(day((h.date+" "+h.time).trim()))}</span> · ${esc(h.status)} · ${md(h.tests||"–")}${h.tries ? ` · ${esc(T("tcard.tries", h.tries))}` : ""}${h.minutes!=null ? ` · ${esc(T("tcard.minutes", h.minutes))}` : ""}${h.commit ? ` · <code>${esc(h.commit)}</code>` : ""}</li>`).join("")}</ul>` : "");
+  const cs = S.commits.filter(c=> c.tid===id);
+  out += part(`${T("tcard.commits")} · ${cs.length}`, cs.length ? `<div>${cs.map(commitRow).join("")}</div>` : "");
+  const all = S.todo.changes.map(c=>[c,"chq:"+c.file]).concat(S.changes_done.map(c=>[c,"chd:"+c.date+c.file]));
+  const from = all.filter(([c])=> c.tasks.some(x=>x.id===id));
+  out += part(T("tcard.from_change"), from.length ? `<ul class="stack tight">${from.map(([c,k])=>`<li>${jump("changes", k, md(c.title || c.summary || c.file), {chgKind:"all"})} ${c.kind ? `<span class="tag">${esc(kindName(c.kind))}</span>` : ""}</li>`).join("")}</ul>` : "");
+  const bugs = S.changes_done.filter(c=> c.source && re.test(c.source));
+  out += part(T("tcard.bugs"), bugs.length ? `<ul class="stack tight">${bugs.map(c=>`<li>${jump("changes", "chd:"+c.date+c.file, md(c.title || c.summary || c.file), {chgKind:"all"})} <span class="muted small">${esc(day(c.date))}</span></li>`).join("")}</ul>` : "");
+  const pr = S.problems.filter(x=> re.test(x.text));
+  out += part(`${T("tcard.problems")} · ${pr.length}`, pr.length ? `<ul class="stack tight">${pr.map(x=>`<li><span class="num muted small">${esc(day(x.date))}</span> ${md(x.text)}</li>`).join("")}</ul>` : "");
+  const dec = S.logs.decisions.filter(e=> re.test(e.title + " " + Object.values(e.fields).join(" ")));
+  out += part(T("tcard.decisions"), dec.length ? `<ul class="stack tight">${dec.map(e=>`<li>${jump("decisions", `dec:${e.date}${e.time}:${e.title}`, md(e.title), {decTab:"journal", decKind:"all"})} <span class="muted small">${esc(day(e.date))}</span></li>`).join("")}</ul>` : "");
+  return out;
+}
+function renderPanel(){
+  const el = document.getElementById("panel");
+  if(!S || !ui.task){ el.hidden = true; el.innerHTML = ""; return; }
+  const top = el.firstElementChild ? el.querySelector(".panel").scrollTop : 0;
+  el.hidden = false;
+  el.innerHTML = `<div class="shade" data-close></div><aside class="panel" role="dialog" aria-label="${esc(ui.task)}">${taskCard(ui.task)}</aside>`;
+  el.querySelector(".panel").scrollTop = top;
+}
+
+// --- search ----------------------------------------------------------------------------------
+const TYPES = ["task","change","decision","problem","release","question","backlog","improve","commit","doc"];
+const search = {q:"", type:"all", index:null, stamp:"", texts:null, textsKey:"", hits:[], sel:0};
+function docsKey(){ return S.docs.map(d=>d.id+":"+d.stamp).join("|"); }
+function buildIndex(){
+  const E = [], add = (type, title, text, date, go)=> E.push({type, title:String(title||""), text:String(text||""), date:date||"", go});
+  S.plan.phases.forEach(p=> p.tasks.forEach(t=>{ if(t.id) add("task", `${t.id} ${t.title}`, `${T("phase_n", p.id)} · ${p.title} ${t.ac.join(" ")} ${t.tech.join(" ")}`, "", {task:t.id}); }));
+  S.todo.changes.forEach(c=> add("change", c.title || c.file, `${c.file} ${c.text}`, c.date, {view:"changes", key:"chq:"+c.file}));
+  S.changes_done.forEach(c=> add("change", c.title || c.summary || c.file, `${c.file} ${c.summary} ${c.text} ${c.source} ${c.rework}`, c.date, {view:"changes", key:"chd:"+c.date+c.file, set:{chgKind:"all"}}));
+  const j = (list, type, prefix, tab)=> list.forEach(e=> add(type, e.title, Object.values(e.fields).join(" ") + " " + e.lines.join(" "), e.date, {view:"decisions", key:`${prefix}:${e.date}${e.time}:${e.title}`, set:{decTab:tab, decKind:"all"}}));
+  j(S.logs.decisions, "decision", "dec", "journal"); j(S.logs.reviews, "decision", "rv", "reviews"); j(S.logs.bugfixes, "problem", "bf", "bugfixes");
+  S.context.decisions.forEach(d=> add("decision", d.decision, d.reason, d.date, {view:"decisions", key:"kd:"+d.date+":"+d.decision.slice(0,40), set:{decTab:"key"}}));
+  S.context.problems.forEach(p=> add("problem", p.problem, p.solution, "", {view:"decisions", key:"kp:"+p.problem.slice(0,40), set:{decTab:"known"}}));
+  S.problems.forEach(p=> add("problem", p.text.slice(0,140), p.text, p.date, {view:"decisions", key:"pl:"+p.date+":"+p.text.slice(0,40), set:{decTab:"log"}}));
+  S.releases.forEach(r=>{
+    add("release", r.tag, r.message + " " + (r.scenarios ? r.scenarios.changes.join(" ") : ""), r.date, {view:"releases", key:"rel:"+r.tag});
+    if(r.scenarios) r.scenarios.items.forEach((x,i)=> add("release", `${r.tag} · ${x.id} ${x.title || x.result}`, `${x.area} ${x.kind} ${x.steps.join(" ")} ${x.expected} ${x.failure} ${x.note}`, r.date, {view:"releases", key:`sc:${r.tag}:${x.id||i}`, open:["scl:"+r.tag]}));
+  });
+  (S.questions.entries||[]).forEach(e=> add("question", `${e.id} ${e.title}`, e.fields.map(f=>f[1]).join(" "), "", {view:"spec", key:"q:"+e.id, set:{qType:"all"}}));
+  S.todo.backlog.forEach(b=> add("backlog", b.title, `${b.context} ${b.area} ${b.priority}`, "", {view:"todo", key:"bl:"+b.title, open:b.done ? ["bl-done"] : []}));
+  S.improve.cycles.forEach(c=> add("improve", `${T("imp.cycle", c.cycle)} · ${c.goal}`, `${c.hypothesis} ${c.conclusion} ${c.scope} ${c.reason}`, c.date, {view:"improve", key:"cycle:"+c.cycle, set:{cycleFilter:"all"}}));
+  S.commits.forEach(c=> add("commit", c.subject, `${c.hash} ${c.files.map(f=>f[0]).join(" ")}`, c.ts, c.tid && findTask(c.tid) ? {task:c.tid, key:"cm:"+c.hash} : {view:"stats", key:"cm:"+c.hash, open:["commits"]}));
+  if(search.texts) search.texts.forEach(d=>{
+    const meta = S.docs.find(x=>x.id===d.id); if(!meta) return;
+    const used = {}; let title = meta.title, anchor = "", buf = [];
+    const flush = ()=>{ const t = buf.join(" ").trim(); if(t || anchor) add("doc", title, t, "", {view:docView(meta), arg:meta.id, anchor}); buf = []; };
+    let fence = false;
+    d.text.split("\n").forEach(l=>{
+      if(/^\s*(```|~~~)/.test(l)){ fence = !fence; return; }
+      const m = !fence && l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+      if(m){ flush(); let id = "h-" + slug(m[2]); if(used[id]){ used[id]++; id += "-" + used[id]; } else used[id] = 1; anchor = id; title = `${meta.title} › ${m[2]}`; }
+      else buf.push(l);
+    });
+    flush();
+  });
+  E.forEach(e=>{ e.nt = plain(e.title); e.n = e.nt + " " + plain(e.text); });
+  search.index = E; search.stamp = S.generated + "|" + search.textsKey;
+}
+function ensureTexts(){
+  const key = docsKey();
+  if(search.textsKey===key || search.loading===key) return;
+  search.loading = key;
+  fetch("/api/texts").then(r=>r.json()).then(j=>{ search.texts = j.docs || []; search.textsKey = key; search.index = null; runSearch(); }).catch(()=>{ search.loading = ""; });
+}
+function terms(q){ const out = []; String(q).replace(/"([^"]+)"|(\S+)/g, (m,a,b)=>{ const t = plain(a || b).trim(); if(t) out.push(t); return ""; }); return out; }
+const VARIANTS = {a:"aąáàâä", c:"cć", e:"eęéèêë", l:"lł", n:"nń", o:"oóöô", s:"sś", z:"zźż", u:"uúü", i:"iíï", y:"yý"};
+function termRe(ts){ return new RegExp("(" + ts.map(t=> t.split("").map(ch=> VARIANTS[ch] ? "["+VARIANTS[ch]+"]" : ch.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&")).join("")).sort((a,b)=>b.length-a.length).join("|") + ")", "gi"); }
+function mark(s, re){ return esc(s).replace(re, "<mark>$1</mark>"); }
+function snippet(text, re){
+  re.lastIndex = 0; const m = re.exec(text); re.lastIndex = 0;
+  if(!m) return text.slice(0, 160);
+  const a = Math.max(0, m.index - 60);
+  return (a ? "…" : "") + text.slice(a, m.index + 120).replace(/\s+/g, " ") + (m.index + 120 < text.length ? "…" : "");
+}
+function runSearch(){
+  const box = document.getElementById("search");
+  if(box.hidden || !S) return;
+  if(!search.index || search.stamp !== S.generated + "|" + search.textsKey) buildIndex();
+  const ts = terms(search.q), res = document.getElementById("search-results"), chipsEl = document.getElementById("search-types");
+  if(!ts.length){ search.hits = []; chipsEl.innerHTML = ""; res.innerHTML = `<p class="empty">${esc(T("find.hint"))}</p>`; return; }
+  const all = [];
+  search.index.forEach(e=>{
+    let score = 0;
+    for(const t of ts){ if(!e.n.includes(t)) return; score += e.nt.includes(t) ? 10 : 1; if(e.nt.split(/[\s·›]+/)[0]===t) score += 40; }
+    all.push([score, e]);
+  });
+  all.sort((a,b)=> b[0]-a[0] || (b[1].date > a[1].date ? 1 : b[1].date < a[1].date ? -1 : 0));
+  const counts = {}; all.forEach(([,e])=> counts[e.type] = (counts[e.type]||0)+1);
+  if(search.type!=="all" && !counts[search.type]) search.type = "all";
+  chipsEl.innerHTML = [["all", all.length]].concat(TYPES.filter(t=>counts[t]).map(t=>[t, counts[t]])).map(([k,c])=>`<button type="button" class="chip" data-stype="${k}" aria-pressed="${k===search.type}">${esc(tx("find.t_", k))} · ${n(c)}</button>`).join("");
+  const shown = all.filter(([,e])=> search.type==="all" || e.type===search.type).slice(0, 80).map(x=>x[1]);
+  search.hits = shown; if(search.sel >= shown.length) search.sel = 0;
+  const re = termRe(ts);
+  res.innerHTML = shown.length ? shown.map((e,i)=>`<button type="button" class="hit" data-hit="${i}" aria-selected="${i===search.sel}"><span class="hit-top"><span class="tag">${esc(tx("find.t_", e.type))}</span><span class="hit-title">${mark(e.title.slice(0,200), re)}</span>${e.date ? `<span class="num muted small" style="flex:none">${esc(day(e.date))}</span>` : ""}</span>${e.text.trim() ? `<span class="hit-text small muted">${mark(snippet(e.text, re), re)}</span>` : ""}</button>`).join("") + (all.length > shown.length && search.type==="all" ? `<p class="small muted" style="padding:8px 12px">${esc(T("find.more", shown.length, n(all.length)))}</p>` : "") : `<p class="empty">${esc(T("find.none"))}</p>`;
+}
+function openSearch(){
+  const box = document.getElementById("search"); if(!S) return;
+  box.hidden = false;
+  const inp = document.getElementById("search-input"); inp.placeholder = T("find.placeholder"); inp.value = search.q; inp.focus(); inp.select();
+  ensureTexts(); runSearch();
+}
+function closeSearch(){ document.getElementById("search").hidden = true; }
+function goTo(g){
+  if(g.set) Object.assign(ui, g.set);
+  (g.open||[]).forEach(k=> ui.open.add(k));
+  if(g.key){ ui.open.add(g.key); }
+  ui.scrollTo = g.anchor || g.key || null;
+  if(g.task){ ui.task = g.task; render(); return; }
+  ui.task = null;
+  const h = "#" + g.view + (g.arg ? ":" + encodeURI(g.arg) : "");
+  if(location.hash===h) render(); else location.hash = h;
+}
+const MARK_MS = 6000;
+function findKey(k){
+  const root = ui.task ? document.getElementById("panel") : document.getElementById("main");
+  try{ return root.querySelector(`[data-key="${CSS.escape(k)}"]`) || root.querySelector("#" + CSS.escape(k)); }catch(e){ return null; }
+}
+function afterRender(){
+  // the frame is state, not an animation on one element: a live update redraws the page and must not wipe it
+  if(ui.mark && Date.now() < ui.mark.until && !ui.scrollTo){ const m = findKey(ui.mark.key); if(m) m.classList.add("marked"); }
+  if(!ui.scrollTo) return;
+  const k = ui.scrollTo, el = findKey(k);
+  if(!el){ if(!ui.pending) ui.scrollTo = null; return; }
+  ui.scrollTo = null;
+  const box = ui.task ? document.querySelector("#panel .panel") : null;
+  if(box){ box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24; }
+  else { window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 24); }
+  el.classList.add("marked");
+  ui.mark = {key:k, until:Date.now() + MARK_MS};
+  clearTimeout(afterRender.timer);
+  afterRender.timer = setTimeout(()=>{ ui.mark = null; document.querySelectorAll(".marked").forEach(x=>x.classList.add("fading")); setTimeout(()=> document.querySelectorAll(".marked").forEach(x=>x.classList.remove("marked","fading")), 700); }, MARK_MS);
+}
+
+// --- shell ---------------------------------------------------------------------------------
+function currentView(){ const h = location.hash.slice(1).split(":")[0]; return VIEWS.includes(h) ? h : "dashboard"; }
+function renderNav(){
+  const v = currentView(), att = S ? S.attention : [];
+  document.getElementById("search-open").innerHTML = `<span>${esc(T("find.open"))}</span><kbd>/</kbd>`;
+  document.getElementById("nav").innerHTML = NAV.map(([g, views])=> `<p class="eyebrow navgroup">${esc(T("grp."+g))}</p>` + views.map(k=>{
+    const badge = k==="live" ? (S && S.status.running ? `<span class="dot ${S.status.activity && S.status.activity.state==="waiting" ? "warn" : "accent pulse"}" aria-hidden="true"></span>` : "") : k==="attention" && att.length ? `<span class="count num${att.some(a=>a.level==="stop")?" stop":""}">${att.length}</span>` : "";
+    return `<a href="#${k}"${k===v?' aria-current="page"':""}><span>${esc(T("nav."+k))}</span>${badge}</a>`;
+  }).join("")).join("");
+  document.getElementById("langs").innerHTML = Object.keys(I18N).map(l=>`<button type="button" data-lang="${l}" aria-pressed="${l===lang}">${l.toUpperCase()}</button>`).join("");
+  document.documentElement.lang = lang;
+}
+function render(){
+  renderNav(); renderLive();
+  const main = document.getElementById("main");
+  if(!S){ main.innerHTML = `<p class="muted">${esc(T("loading"))}</p>`; return; }
+  document.title = `${S.project.name} · Telesma`;
+  const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#main [data-draft]");
+  if(typing && !render.force){ ui.stale = true; return; }                // a live update must not take the field from under the person
+  ui.stale = false; ui.pending = false;
+  main.innerHTML = V[currentView()]();
+  renderPanel(); afterRender();
+  if(!document.getElementById("search").hidden && search.index && search.stamp !== S.generated + "|" + search.textsKey){ ensureTexts(); runSearch(); }
+}
+function renderLive(){
+  const dot = document.getElementById("live-dot"), text = document.getElementById("live-text");
+  dot.className = "dot " + (connected ? "good" : "bad");
+  if(!connected){ text.textContent = T("live_off"); return; }
+  const s = Math.round((Date.now()-lastEvent)/1000), ago = s<3 ? T("just_now") : T("live_ago", s<90 ? s+" s" : Math.round(s/60)+" min");
+  text.textContent = `${T("live_on")} · ${ago}`;
+}
+function apply(data){
+  S = data; lastEvent = Date.now();
+  if(!store("telesma.lang") && !apply.langSet){ apply.langSet = true; if(I18N[S.project.language]) lang = S.project.language; }
+  render();
+}
+function connect(){
+  const es = new EventSource("/api/events");
+  es.addEventListener("state", e=>{ connected = true; try{ apply(JSON.parse(e.data)); }catch(err){ console.error(err); } });
+  es.onopen = ()=>{ connected = true; renderLive(); };
+  es.onerror = ()=>{ connected = false; renderLive(); };
+}
+document.addEventListener("click", e=>{
+  const l = e.target.closest("[data-lang]"); if(l){ lang = l.dataset.lang; store("telesma.lang", lang); render(); return; }
+  const c = e.target.closest("[data-set]"); if(c){ ui[c.dataset.set] = c.dataset.val; render(); return; }
+  if(e.target.closest("#search-open")){ openSearch(); return; }
+  const ab = e.target.closest("[data-act]"); if(ab){ if(!ab.disabled) doAct(ab); return; }
+  const st = e.target.closest("[data-stype]"); if(st){ search.type = st.dataset.stype; search.sel = 0; runSearch(); return; }
+  const hit = e.target.closest("[data-hit]"); if(hit){ const h = search.hits[+hit.dataset.hit]; closeSearch(); if(h) goTo(h.go); return; }
+  if(e.target.id==="search"){ closeSearch(); return; }
+  if(e.target.closest("[data-close]")){ ui.task = null; render(); return; }
+  const an = e.target.closest("[data-anchor]"); if(an){ e.preventDefault(); const el = document.getElementById(an.dataset.anchor); if(el) el.scrollIntoView({block:"start"}); return; }
+  const j = e.target.closest("[data-jump]"); if(j){ e.preventDefault(); let set = null; try{ set = JSON.parse(j.dataset.jset || "null"); }catch(err){ set = null; } goTo({view:j.getAttribute("href").slice(1), key:j.dataset.jump, set}); return; }
+  if(e.target.closest("a,button,summary,details .detail a")) return;
+  const tk = e.target.closest("[data-task]"); if(tk && !String(window.getSelection()||"")){ ui.task = tk.dataset.task; render(); }
+});
+document.addEventListener("keydown", e=>{
+  const box = document.getElementById("search"), typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if((e.key==="k" && (e.metaKey || e.ctrlKey)) || (e.key==="/" && !typing)){ e.preventDefault(); openSearch(); return; }
+  if(e.key==="Escape"){ if(!box.hidden) closeSearch(); else if(ui.task){ ui.task = null; render(); } return; }
+  if(!box.hidden && (e.key==="ArrowDown" || e.key==="ArrowUp")){ e.preventDefault(); const k = search.hits.length; if(k){ search.sel = (search.sel + (e.key==="ArrowDown" ? 1 : k-1)) % k; runSearch(); const el = box.querySelector('[aria-selected="true"]'); if(el) el.scrollIntoView({block:"nearest"}); } return; }
+  if(!box.hidden && e.key==="Enter"){ const h = search.hits[search.sel]; if(h){ closeSearch(); goTo(h.go); } return; }
+  if(e.key==="Enter" && e.target.dataset && e.target.dataset.task){ ui.task = e.target.dataset.task; render(); }
+});
+document.addEventListener("input", e=>{ const k = e.target.dataset && e.target.dataset.draft; if(k){ ui.drafts[k] = e.target.value; if(k==="tester") store("telesma.tester", e.target.value); } });
+document.addEventListener("focusout", e=>{ if(e.target.dataset && e.target.dataset.draft) setTimeout(()=>{ if(ui.stale) render(); }, 150); });
+document.getElementById("search-input").addEventListener("input", e=>{ search.q = e.target.value; search.sel = 0; runSearch(); });
+document.addEventListener("toggle", e=>{ const k = e.target.dataset && e.target.dataset.key; if(k){ e.target.open ? ui.open.add(k) : ui.open.delete(k); } }, true);
+window.addEventListener("hashchange", ()=>{ const keep = ui.scrollTo; if(!keep) ui.mark = null; render(); if(!keep) window.scrollTo(0,0); });
+if(location.search) try{ history.replaceState(null, "", location.pathname + location.hash); }catch(e){}   // the token is in the cookie now: keep it out of the address bar
+lang = store("telesma.lang") || ((navigator.language||"en").slice(0,2)); if(!I18N[lang]) lang = "en";
+render();
+fetch("/api/state").then(r=>r.json()).then(d=>{ if(d && d.project && !S) apply(d); }).catch(()=>{});
+connect();
+setInterval(renderLive, 1000);
+</script>
+</body>
+</html>

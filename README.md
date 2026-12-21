@@ -139,6 +139,18 @@ usage limits.
 - **Know what each task cost** — tokens, time, model and tries per task, read from Claude Code's
   own transcripts by a script and kept on your machine: `telesma --usage` breaks them down by phase,
   model, week and release, and every session ends with one line. No telemetry needed.
+- **A web view of the project** — `telesma --web` opens a live page on your machine: status, what
+  waits for you, released versions in plain language, the plan, statistics, sessions per mode and
+  the improve goals. It reads the files Telesma keeps anyway. `--web` starts Telesma as usual with
+  the page next to the session (`w` in the mode menu does the same); `--web-only` starts the page
+  alone. → [Web view](docs/WEB.md)
+- **Testers work in the browser** — started with `--write`, the web view lets a tester go through
+  the manual scenarios of a version and mark each one *works*, *does not work* (with a sentence on
+  what was seen) or *not checked*; report a failed scenario as a bug with one click; and describe a
+  scenario that is missing — steps and the expected outcome — which goes to Telesma's queue and
+  comes back as an end-to-end test. Results land in the same `docs/test-scenarios/vX.Y.Z.md` a
+  tester would fill in by hand, and can be committed from the page. Without `--write` the view
+  only reads. → [Recording results](docs/WEB.md#recording-results-from-the-page---write)
 - **Cheap to restart** — state-file rotation, a startup-prompt diet and a git-based repair of
   damaged state files.
 
@@ -409,6 +421,9 @@ telesma --repair /path/to/project        # repair state files from git history, 
 telesma --integrations /path/to/project  # only the integrations wizard on an existing project
 telesma --sync-specky /path/to/project   # pull Specky changes into telesma/changes/, no loop
 telesma --doctor [project]               # what this machine still needs
+telesma --web /path/to/project           # a normal start with the project in a browser next to it: live, this machine only
+telesma --web-only /path/to/project      # the browser view alone: read-only, no Claude session
+telesma --web-only --write /path/to/project  # the same for testers: scenario results, bug reports, missing scenarios
 ```
 
 ## Integrations
@@ -502,6 +517,7 @@ criteria the definition of done — so a project survives compactions, restarts 
 | [docs/WORKFLOW.md](docs/WORKFLOW.md)                 | Clarification, plan format and tags, modes, changes, releases, monitoring, adopting existing code |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)       | The setup wizard, every `telesma/config.md` section and key, launcher flags |
 | [docs/STATE_FILES.md](docs/STATE_FILES.md)           | Files Telesma creates in your project, rotation, prompt diet, `--repair`  |
+| [docs/WEB.md](docs/WEB.md)                           | The web view: what it shows, where the data comes from, what it never does |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)   | Common problems and what to do                                            |
 | [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)         | GitHub and Specky integrations in detail                                  |
 | [docs/PERMISSION_JUDGE.md](docs/PERMISSION_JUDGE.md) | The permission judge: layers, variants, evaluation                        |

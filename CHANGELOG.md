@@ -4,6 +4,49 @@ All notable changes to Telesma are documented here. Release versions follow
 [Semantic Versioning](https://semver.org). The internal state-format version (`TELESMA_FORMAT`,
 stored per project in `telesma/state/.telesma-version`) is independent and listed per release.
 
+## Unreleased
+
+## 1.9.0 — 2026-12-21
+
+State format: 25 (unchanged).
+
+- **The web view (`telesma --web`).** One project in a browser, read-only and live: the state now
+  and the task in progress, what waits for you (a block, open clarification entries, ⛔ tasks,
+  failed or unchecked manual scenarios, an interrupted improve cycle, a version that can be
+  released, requests in the queue), every released version with its note and the plain-language
+  list of what changed, the plan with archived phases, what is left to do, statistics (tasks,
+  commits, working time, tokens, the share of tests in the lines added, attempts per task, by
+  phase / mode / model), the sessions of this machine by mode with each mode's journal, the improve
+  mode's goals with a chart over the cycles and every cycle's hypothesis, numbers and verdict, and
+  the state of the quality checks. **Versions** show each manual scenario as written, with its result; **Change requests** show the queue of `telesma/changes/` and what became of every request taken (kind, summary, the tasks it produced). **Decisions**, **Documents**, **Specification** and **Configuration** show what was agreed, the project's Markdown documents (README, `docs/`, the specification, Telesma's context), every clarification entry and the settings; archived entries are merged into their lists; a task opens as a card with its history, commits and files; a search over all of it, with buttons per kind, runs in the page. With `--write` the page records manual scenario results in the release's scenario file, reports a failed scenario as a `kind: bug` change request and commits the results (off by default; named operations, no file API). A **Live** view follows a running session as it happens: your
+  last request, what the model says, each tool call with its command and result, the session's own
+  to-do list, whether it works or waits for you, uncommitted files and last commits (secrets
+  filtered; file contents and tool output are not shown). It reads the files Telesma keeps anyway — it stores nothing and
+  creates no file in the project — and follows them: a change on disk reaches the open page within
+  about a second (Server-Sent Events). A local server on `127.0.0.1` only, opened with a token in
+  the address; it runs no command of the project and shows no command from the judge's log.
+  Port 4780 or the next free one (`--port N`), so every project can run its own; `--no-open` only
+  prints the address. For a session inside a container or a VM, `--host 0.0.0.0` there lets you
+  open the page from the host machine under the container's address (the token is then the only
+  protection on that network). English and Polish. Details: [docs/WEB.md](docs/WEB.md).
+- **The web view: a Scenarios view, and a scenario a tester found missing.** One list of every
+  manual scenario of every version, filtered by result, next to the end-to-end flows of
+  `telesma/spec/APP_FLOW.md`. With `--write` a tester describes a path nobody tests yet (what to
+  check, steps, expected outcome); it becomes a `kind: feature` change request that asks a session
+  for an end-to-end test — or a manual scenario where a step cannot be automated — and the view
+  shows whether Telesma has taken it. Every field is folded to one line; the file's shape is fixed.
+- **The web view renders Markdown wherever a text has several lines** — what the model said in the
+  Live view, a request, a blocker, a change request: fenced code, headings, lists.
+- **The web view next to a session.** `telesma --web` starts Telesma as usual — the menu, the
+  session — with the view in the background and its address printed; `w` in the mode menu switches it on
+  or off, and the choice is remembered on this machine (`~/.config/telesma/web`), so the next start
+  in a terminal opens it. Such a view closes with the session. `--host` and `--write` are taken
+  only from the command line. The view alone, with no session, is `telesma --web-only` (and what `--web` does
+  while a session already runs on the project).
+- The launcher writes the mode of the running session next to the lock's pid
+  (`telesma/state/.telesma-lock/mode`, machine data, gone with the lock) — the web view names the
+  mode of a session that has not ended yet from it.
+
 ## 1.8.0 — 2026-12-05
 
 State format: 25. The step changes no file of your project: `## Improve` reaches `telesma/config.md`

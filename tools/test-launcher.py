@@ -772,6 +772,58 @@ def test_wizard_helpers():
         ok(r.stdout == "lint, test", f"required-checks hint: the keys under jobs: only, no trigger names, no stray spaces ({r.stdout!r})")
 
 
+def test_web_with_session():
+    print("the web view next to a session — --web with -m, `w` in the mode menu, this machine's preference")
+    import shutil
+    import socket
+
+    def port_open(out):
+        m = re.search(r"http://127\.0\.0\.1:(\d+)/", out)
+        if not m:
+            return None
+        s = socket.socket()
+        s.settimeout(1)
+        try:
+            return s.connect_ex(("127.0.0.1", int(m.group(1)))) == 0
+        finally:
+            s.close()
+
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        project = shipped_project(tmp)
+        before = sha(project / "telesma" / "state" / "PLAN.md")
+        r = launch(tmp, project, "--web", "--no-open", "-m", "1", TELESMA_TRUST_CONFIG="yes")
+        ok(r.returncode == 0 and started(tmp) and "Web view of this project" in r.out and "?t=" in r.out,
+           f"--web -m 1: the session starts and the address is printed (exit {r.returncode})")
+        ok(port_open(r.out) is False, "the view is stopped when the launcher ends")
+        ok(before == sha(project / "telesma" / "state" / "PLAN.md") and not list(project.rglob("*web*pid*")),
+           "no file of the view is left in the project")
+        out = strip(drive(["bash", str(LAUNCHER), str(project), "--web", "--no-open"], ["1"], env_for(tmp, TELESMA_TRUST_CONFIG="yes")))
+        ok("Web view of this project" in out and "Choose a mode" in out and "Web view is on" in out and started(tmp)
+           and not (tmp / "xdg" / "telesma" / "web").exists(),
+           "--web alone: the view, then the mode menu and the session; the flag is not remembered")
+        lock = project / "telesma" / "state" / ".telesma-lock"
+        lock.mkdir()
+        (lock / "pid").write_text(f"{os.getpid()}\n")
+        r = launch(tmp, project, "--web", "--port", "abc")
+        ok(r.returncode == 2 and "starting the web view only" in r.out and not started(tmp),
+           "--web while a launcher works on the project: the view alone, not a stop at the lock")
+        shutil.rmtree(lock)
+        r = launch(tmp, project, "-m", "1", TELESMA_TRUST_CONFIG="yes")
+        ok("Web view of this project" not in r.out, "without the flag and without a terminal: no view")
+        env = env_for(tmp, TELESMA_TRUST_CONFIG="yes")
+        pref = tmp / "xdg" / "telesma" / "web"
+        out = strip(drive(["bash", str(LAUNCHER), str(project), "--no-open"], ["w", "1"], env))
+        ok("w) Show this project in the browser" in out and "Web view is on: http://127.0.0.1:" in out and pref.exists()
+           and started(tmp), "`w` in the menu: the view starts, the menu asks again, the choice is remembered")
+        ok(port_open(out) is False, "and it is stopped with that session too")
+        out = strip(drive(["bash", str(LAUNCHER), str(project), "--no-open"], ["w", "q"], env))
+        ok(out.count("Web view of this project") == 1 and "w) Show this project in the browser" in out and not pref.exists(),
+           "the next start in a terminal opens it by the preference; `w` turns it off and forgets")
+        out = strip(drive(["bash", str(LAUNCHER), str(project), "--no-open"], ["q"], env))
+        ok("Web view of this project" not in out, "after that: no view")
+
+
 def test_improve_mode():
     print("mode 5 — improve: goals first, then the cycles")
     with tempfile.TemporaryDirectory() as d:
@@ -851,6 +903,7 @@ if __name__ == "__main__":
     test_supervision()
     test_checks_baseline()
     test_wizard_helpers()
+    test_web_with_session()
     print()
     if FAILURES:
         print(f"FAILURES: {len(FAILURES)}")

@@ -102,6 +102,10 @@ tools/
 ├── telesma_usage.py               The usage record (K13): tokens per task / session from Claude Code's
 │                                  transcripts → .git/telesma-usage/usage.jsonl; `--usage` report
 ├── telesma-telemetry.py             Optional quality telemetry collector (schema 2)
+├── telesma-web.py                   The web view (`--web`): a local read-only HTTP server on 127.0.0.1 that turns
+│                                  the state files, git and the usage / improve records into one snapshot and
+│                                  pushes it to the page over Server-Sent Events when a file changes
+├── web/index.html                 The view's page: one file, no build step, nothing loaded from outside (en + pl)
 ├── telesma-survey.py                Git digest + survey units for --adopt (SURVEY: block, Phase 0 tasks)
 ├── telesma-specky-snapshots.py      Backfill Specky release snapshots for existing vX.Y.Z tags
 ├── telesma-judge-eval.py            Judge evaluation on a labelled set; gate = zero false allows
@@ -242,6 +246,33 @@ is written in the user's `Language`; the structure is always English.
   edit of the record, of the project files a goal's command (or `Diagnostics`) names and of `Protected paths`, and a
   cycle whose commits changed one of those is rejected unmeasured. Goals are the person's: the
   model proposes them in a chat, and a session never starts a cycle on goals nobody confirmed here.
+- **The web view only reads, and only on this machine** (`--web`, `tools/telesma-web.py`) — unless
+  the person starts it with `--write`, which adds four **named operations** and no file API: set
+  one `Result N.M` line (and the note under it) in `docs/test-scenarios/<tag>.md`, write a
+  `kind: bug` change request built from a failed scenario into `telesma/changes/`, write a
+  `kind: feature` request for a scenario a tester found missing (`scenario-new-<date>-<slug>.md`: a
+  fixed skeleton, the title, area, each step and the expected outcome as fields), and commit that
+  one scenario file (refused while a session runs; git hooks off). Never a path or a text block
+  chosen by the page, never a state file of Telesma's; a note and every field are folded to one line; a write needs
+  the token, the `X-Telesma` header and a matching `Origin`. Without the flag it
+  creates and changes no file of the project or of `.git` (it has no store; a restart rebuilds
+  everything from the files), runs no command of the project (a goal's value is the last one the
+  task tool measured), listens on `127.0.0.1` only, and answers only a request that carries its
+  token and its own `Host`. `--host ADDR` is the person's typed choice to listen elsewhere (a
+  session in a container, the page opened from the host): never a default, never read from
+  config.md; the token and the "no DNS name in `Host`" rule stay. From `PERMISSIONS.jsonl` only counters leave the process; of a **running** session the live view
+  shows messages and commands from the transcript's end, scrubbed with telemetry's `SECRETS`
+  (nothing shown if they cannot be loaded), never edit text, file contents or tool output; and of the
+  project's files only images and recordings in the artifacts directory and the **listed Markdown
+  documents** are served (`doc_list`: the root's `*.md`, `docs/`, `telesma/spec/`, and of the state
+  directory the context, the indexes and the archives — never a source file, a file whose name looks
+  like a secret, or one a symlink takes out of the project; the list is the only way in). A literal
+  secret in `config.md` is shown as `•••`. It runs before
+  the lock and the format gate, next to a working session. Alone it is `--web-only`; with `--web`, by `w` in the mode menu
+  or by this machine's preference (`~/.config/telesma/web`, never config.md) the launcher starts it
+  as its own child where the mode is chosen and stops it when it ends; `--host` and `--write` come
+  only from that command line. It is one more **parser** of the state
+  files: a structural token changed means `tools/telesma-web.py` and `tools/test-web.py` changed.
 - **Telemetry is off by default**; it sends only after an explicit per-machine opt-in, to the shared
   Telesma hub (opt-in file `~/.config/telesma/hub`, never a committed `Send: yes` alone; no sender
   name, no directory name) or to the user's own server (https only, and only after the
@@ -332,6 +363,9 @@ the phase on main and its state PR, a chain re-pointed and rebased, side PRs, a 
 `test-improve.py` (mode 5 on temp git projects whose goals are numbers in files: goal parsing, the
 verdict, a rejected cycle leaving the base as it was, the record, the repeat refusal, a merge, a red
 suite, abandon, the stop, what the guard protects),
+`test-web.py` (the web view on a temp git project: what the snapshot says, the project byte-identical
+after reading, a judge-log canary, what the server refuses, which documents are served and which never, the `--write` operations and everything they refuse, a change on disk reaching an open page,
+the port fallback, both languages of the page holding the same keys),
 `test-sandbox.py` (`## Sandbox` → the settings: fixed values, stack / check / GitHub hosts, the
 person's additions kept, `Enabled: no` removing only Telesma's own key, the trust section).
 A parser change comes with a fixture that would have failed before it. The benchmark
@@ -355,6 +389,8 @@ A parser change comes with a fixture that would have failed before it. The bench
 ./telesma.sh --home [folder]                   # start menu of the desktop shortcut: new idea or a project
 ./telesma.sh --doctor [project]                # what this machine still needs (git, python3, claude, sign-in; the project's tools)
 ./telesma.sh --usage [--csv] /path/to/project  # tokens, time and model per task / phase / model / week / release, no Claude
+./telesma.sh --web-only [--port N] [--host ADDR] [--no-open] [--write] /path/to/project  # the project in a browser: read-only, live, 127.0.0.1 unless --host, no Claude
+./telesma.sh --web [the same flags] /path/to/project  # a normal start (menu, session) with that view next to it; closes with the session
 ./telesma.sh --integrations /path/to/project   # GitHub / Specky wizard
 ./telesma.sh --sync-specky /path/to/project    # Specky sync into telesma/changes/, no loop
 ```

@@ -164,6 +164,42 @@ while [[ $# -gt 0 ]]; do
             USAGE_CSV=true
             shift
             ;;
+        --web)
+            # The web view (tools/telesma-web.py, docs/WEB.md): this project's state in a browser,
+            # read-only and live — a local server on 127.0.0.1, no Claude session, zero tokens.
+            WEB_VIEW=true
+            shift
+            ;;
+        --web-only)
+            # The view alone: no session, the terminal stays with the server until Ctrl+C.
+            WEB_VIEW=true
+            WEB_ONLY=true
+            shift
+            ;;
+        --port)
+            WEB_PORT="$2"
+            shift 2
+            ;;
+        --port=*)
+            WEB_PORT="${1#*=}"
+            shift
+            ;;
+        --host)
+            WEB_HOST="$2"
+            shift 2
+            ;;
+        --host=*)
+            WEB_HOST="${1#*=}"
+            shift
+            ;;
+        --write)
+            WEB_WRITE=1
+            shift
+            ;;
+        --no-open)
+            WEB_NO_OPEN=true
+            shift
+            ;;
         --telemetry-forget)
             # Machine-wide, needs no project: delete what this machine sent to the shared hub and
             # withdraw the opt-in (docs/TELEMETRY.md → "Deleting your data").
@@ -214,6 +250,26 @@ Options:
       --usage [--csv]     Tokens, time and model per task, phase, model, week and release for this
                           project on this machine (recorded by Telesma itself, no telemetry needed),
                           then exits. --csv prints every row for a spreadsheet.
+      --web, --web-only [--port N] [--host ADDR] [--no-open] [--write]
+                          The web view: this project in a browser — status, what waits for you,
+                          released versions and what changed, the plan, statistics, sessions per
+                          mode, the improve mode's goals and cycles, checks. Read-only and live
+                          (it follows the files while a session works in another terminal); a
+                          local server on this machine only, started on port 4780 or the next
+                          free one, so every project can run its own. Ctrl+C stops it.
+                          --host 0.0.0.0 inside a container or VM, to open the page from the
+                          host machine under the container's address (then the link's token is
+                          the only protection, on that network).
+                          --web starts Telesma as usual (the menu, the session) with the
+                          view next to it; the view closes with the session. `w` in the
+                          mode menu does the same and is remembered on this machine.
+                          --web-only starts the view alone (no Claude session, zero
+                          tokens; Ctrl+C stops it) — also what --web does while a session
+                          already runs on the project in another terminal.
+                          --write lets the page set the results of manual scenarios, report a
+                          failed one as a change request, describe a scenario that is missing
+                          (a change request asking for an end-to-end test) and commit the
+                          results; without it the view writes nothing.
       --telemetry-forget  Delete everything this machine sent to the shared Telesma hub and
                           withdraw the opt-in on this machine (all projects). Then exits.
   -m, --mode <1|2|3|4|5>  Choose the working mode (skips the console menu):
@@ -262,6 +318,27 @@ case "$PROJECT_DIR" in
     *) PROJECT_DIR="$PWD/${PROJECT_DIR#./}" ;;
 esac
 PROJECT_DIR="${PROJECT_DIR%/}"
+
+if [[ "${WEB_VIEW:-false}" == "true" ]]; then
+    # Before the lock and the format gate on purpose: the view only reads, and it runs next to a
+    # working session of the same project.
+    # --web is Telesma as usual (menu, session) with the view next to it (web_view_start, at the
+    # mode menu). The view alone: --web-only, or --web while another launcher works on this
+    # project — a second one would stop at the lock, and the view is what the person asked for.
+    _web_pid=$(cat "$PROJECT_DIR/telesma/state/.telesma-lock/pid" 2>/dev/null || true)
+    if [[ "${WEB_ONLY:-false}" != "true" && "$_web_pid" =~ ^[0-9]+$ ]] && kill -0 "$_web_pid" 2>/dev/null; then
+        echo "Telesma is already working on this project (process $_web_pid) — starting the web view only."
+        WEB_ONLY=true
+    fi
+    if [[ -n "${WEB_PORT:-}" && ! "$WEB_PORT" =~ ^[0-9]+$ ]]; then
+        echo "Error: --port takes a number (got: $WEB_PORT)" >&2
+        exit 2
+    fi
+    if [[ "${WEB_ONLY:-false}" == "true" ]]; then
+        exec python3 "$SCRIPT_DIR/tools/telesma-web.py" "$PROJECT_DIR" ${WEB_PORT:+--port "$WEB_PORT"} ${WEB_HOST:+--host "$WEB_HOST"} ${WEB_NO_OPEN:+--no-open} ${WEB_WRITE:+--write}
+    fi
+    WEB_WITH_SESSION=true
+fi
 
 if [[ "${USAGE_REPORT:-false}" == "true" ]]; then
     exec python3 "$SCRIPT_DIR/tools/telesma_usage.py" report "$PROJECT_DIR" ${USAGE_CSV:+--csv}
@@ -420,11 +497,52 @@ plain() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 # that start the launcher again call telesma_cleanup first.
 TELESMA_TMP=()
 TELESMA_LOCK_DIR=""
+# The web view next to a session (--web with -m / -i, `w` in the mode menu, or this machine's
+# preference file): the launcher's own child, stopped when the launcher ends. No pid file — the
+# view keeps its promise of creating nothing in the project.
+WEB_PID=""
+WEB_URL=""
+WEB_PREF="${XDG_CONFIG_HOME:-$HOME/.config}/telesma/web"
+web_view_stop() {
+    [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null
+    WEB_PID=""
+    WEB_URL=""
+    return 0
+}
+web_view_start() {
+    [[ -n "$WEB_PID" ]] && kill -0 "$WEB_PID" 2>/dev/null && return 0
+    local log i
+    log=$(mktemp "${TMPDIR:-/tmp}/telesma-web.XXXXXX") || return 0
+    tmp_register "$log"
+    # --host and --write only as typed on this command line, never from the menu or the preference.
+    python3 "$SCRIPT_DIR/tools/telesma-web.py" "$PROJECT_DIR" ${WEB_PORT:+--port "$WEB_PORT"} ${WEB_HOST:+--host "$WEB_HOST"} \
+        ${WEB_NO_OPEN:+--no-open} ${WEB_WRITE:+--write} > "$log" 2>&1 < /dev/null &
+    WEB_PID=$!
+    # The address is printed after the first read of the project, which takes seconds on a large one
+    # or on a slow mount: wait while the server lives, up to 30 s.
+    i=0
+    while (( i++ < 300 )); do
+        WEB_URL=$(grep -o 'http://[^ ]*' "$log" 2>/dev/null | head -1)
+        [[ -n "$WEB_URL" ]] && break
+        kill -0 "$WEB_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if [[ -z "$WEB_URL" ]]; then
+        local why
+        why=$(plain "$(head -1 "$log" 2>/dev/null)")
+        [[ -z "$why" ]] && why=$(msg web.slow 'no address after 30 seconds')
+        echo -e "${YELLOW}$(msg web.fail 'The web view did not start: %s' "$why")${NC}"
+        web_view_stop
+        return 0
+    fi
+    echo -e "$(msg web.on 'Web view of this project (it closes with this session): %s' "${CYAN}${WEB_URL}${NC}")"
+}
 tmp_register() { TELESMA_TMP+=("$1"); }
 telesma_cleanup() {
     local f
     for f in ${TELESMA_TMP[@]+"${TELESMA_TMP[@]}"}; do rm -rf "$f"; done
     TELESMA_TMP=()
+    web_view_stop
     if [[ -n "$TELESMA_LOCK_DIR" && "$(cat "$TELESMA_LOCK_DIR/pid" 2>/dev/null)" == "$$" ]]; then
         rm -rf "$TELESMA_LOCK_DIR"
     fi
@@ -3353,6 +3471,26 @@ ask_questions() {
 # Skipped when MODE was set with the -m/--mode flag.
 # Mode 2 (bugfix) and 3 (review) force INTERACTIVE=true (the chat is the point of the mode).
 # =============================================================================
+# `w` switches the web view on or off and asks again; the choice is remembered on this machine
+# (~/.config/telesma/web), so the next start in a terminal opens it without asking.
+web_menu_line() {
+    if [[ -n "$WEB_PID" ]]; then
+        echo -e "  ${CYAN}w)${NC} $(msg mode.web.off 'Web view is on: %s — w turns it off' "$WEB_URL")"
+    else
+        echo -e "  ${CYAN}w)${NC} $(msg mode.web.on 'Show this project in the browser (web view; stays on for the next starts)')"
+    fi
+}
+web_menu_toggle() {
+    if [[ -n "$WEB_PID" ]]; then
+        web_view_stop
+        rm -f "$WEB_PREF"
+    else
+        web_view_start
+        if [[ -n "$WEB_PID" ]]; then
+            mkdir -p "$(dirname "$WEB_PREF")" 2>/dev/null && : > "$WEB_PREF"
+        fi
+    fi
+}
 select_mode() {
     if [[ -n "$MODE" ]]; then
         return 0
@@ -3372,6 +3510,7 @@ select_mode() {
             echo -e "  ${CYAN}1)${NC} $(msg mode.b.more 'Add or change something — tell Telesma what')"
         fi
         echo -e "  ${CYAN}2)${NC} $(msg mode.b.bug 'Something does not work right — tell Telesma what')"
+        web_menu_line
         echo -e "  ${CYAN}q)${NC} $(msg mode.b.quit 'Not now')"
         echo ""
         local choice
@@ -3379,6 +3518,7 @@ select_mode() {
         case "$choice" in
             ""|1) MODE=1 ;;
             2) MODE=2 ;;
+            w|W) web_menu_toggle; select_mode; return 0 ;;
             *) exit 0 ;;
         esac
         [[ "$MODE" == "2" ]] && INTERACTIVE=true
@@ -3392,6 +3532,7 @@ select_mode() {
     echo -e "  ${CYAN}3)${NC} $(msg mode.3 'Code review mode (local, context-aware — spec + guidelines as criteria)')"
     echo -e "  ${CYAN}4)${NC} $(msg mode.4 'Regenerate visual artifacts (screenshots + video — backfill without touching PLAN.md)')"
     echo -e "  ${CYAN}5)${NC} $(msg mode.5 'Improve (cycles against measured goals — a change stays only when the numbers got better)')"
+    web_menu_line
     echo ""
 
     local answer
@@ -3403,12 +3544,13 @@ select_mode() {
         "3")    MODE=3 ;;
         "4")    MODE=4 ;;
         "5")    MODE=5 ;;
+        "w"|"W") web_menu_toggle; select_mode; return 0 ;;
         "q"|"quit"|"exit")
             echo -e "${YELLOW}$(msg mode.cancel 'Cancelled.')${NC}"
             exit 0
             ;;
         *)
-            echo -e "${RED}$(msg mode.bad 'Invalid choice: %s (expected 1, 2, 3, 4, 5 or q)' "$answer")${NC}"
+            echo -e "${RED}$(msg mode.bad 'Invalid choice: %s (expected 1, 2, 3, 4, 5, w or q)' "$answer")${NC}"
             exit 1
             ;;
     esac
@@ -4791,7 +4933,11 @@ Perform ONLY section 18.1 (points 1-5): whoami, what_changed from the cursor in 
     exit 0
 fi
 
-# Choose the working mode (console menu or the -m flag)
+# Choose the working mode (console menu or the -m flag). The web view starts here when asked for
+# on the command line, or — in a terminal — when the person left it on in the menu before.
+if [[ "${WEB_WITH_SESSION:-false}" == "true" ]] || [[ -t 1 && -f "$WEB_PREF" ]]; then
+    web_view_start
+fi
 select_mode
 
 # The tools the project's commands call (## Tests), before a session that builds: a beginner's
@@ -4886,6 +5032,9 @@ if command -v python3 &> /dev/null; then
     if [[ "$MODE" == "5" && "$IMPROVE_REVIEW" != true ]]; then _smode=improve; else _smode=plan; fi
     python3 "$SCRIPT_DIR/tools/telesma-task.py" session-mode "$_smode" --project "$PROJECT_DIR" > /dev/null 2>&1 || true
 fi
+# The mode of the running session, next to the lock's pid (this machine's data, gone with the
+# lock): the web view names the mode of a session that has not ended yet from it.
+[[ -n "$TELESMA_LOCK_DIR" ]] && printf '%s\n' "${MODE:-1}" > "$TELESMA_LOCK_DIR/mode" 2>/dev/null || true
 
 # Assemble the instructions from modules per mode — Claude does not see sections of modes it is not working in
 INSTRUCTIONS=$(cat "$INSTR_DIR/CORE.md")
